@@ -6,9 +6,6 @@
 #include <map>
 #include <string>
 #include <vector>
-#include <cwchar>
-#include <format>
-#include <string_view>
 
 namespace tmp {
 inline double CpuBusyPercent(uint64_t idle, uint64_t kernel, uint64_t user) {
@@ -48,11 +45,5 @@ inline double AggregateBatteryWatts(const std::vector<BatteryRateSample>& sample
 inline bool CanUseUnidentifiedGpuSensor(size_t hardware_adapters){return hardware_adapters==1;}
 inline bool CanUseNvidiaSensor(unsigned active_vendor,size_t nvidia_adapters,int nvapi_adapters){
     return active_vendor==0x10DE&&nvidia_adapters==1&&nvapi_adapters==1;
-}
-inline std::wstring GpuAdapterKey(std::wstring_view engine){
-    unsigned high=0,low=0;
-    const std::wstring text(engine);
-    if(std::swscanf(text.c_str(),L"luid_0x%x_0x%x",&high,&low)!=2)return {};
-    return std::format(L"luid_0x{:08x}_0x{:08x}",high,low);
 }
 }

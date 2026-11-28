@@ -9,7 +9,7 @@ namespace tmp {
 // ─── Version ───────────────────────────────────────────
 constexpr int VERSION_MAJOR = 2;
 constexpr int VERSION_MINOR = 0;
-constexpr int VERSION_PATCH = 0;
+constexpr int VERSION_PATCH = 1;
 constexpr const wchar_t* APP_NAME       = L"TrafficMonitorPlus";
 constexpr const wchar_t* APP_MUTEX_NAME = L"Global\\TrafficMonitorPlus_SingleInstance";
 constexpr const wchar_t* CONFIG_FILE    = L"config.json";
@@ -75,6 +75,12 @@ inline const char* GetItemKey(DisplayItem item) {
 
 // ─── Telemetry Snapshot ────────────────────────────────
 // Populated by TelemetryEngine every poll cycle, consumed by renderers.
+struct TemperatureSummary {
+    double average_celsius = -1.0;
+    double peak_celsius = -1.0;
+    std::wstring sensor;
+};
+
 struct TelemetryData {
     // Network
     double download_bytes_per_sec = -1.0;
@@ -103,6 +109,9 @@ struct TelemetryData {
 
     // Timestamp
     std::chrono::steady_clock::time_point timestamp;
+
+    TemperatureSummary cpu_temperature_summary;
+    TemperatureSummary gpu_temperature_summary;
 };
 
 // ─── Process Info (for Top Hogs) ───────────────────────

@@ -4,11 +4,22 @@
 #include <vector>
 #include <cmath>
 #include <algorithm>
+#include <cwchar>
+#include <format>
+#include <string_view>
 
 namespace tmp {
+inline std::wstring GpuAdapterKey(std::wstring_view engine) {
+    unsigned high = 0, low = 0;
+    const std::wstring text(engine);
+    if (std::swscanf(text.c_str(), L"luid_0x%x_0x%x", &high, &low) != 2) return {};
+    return std::format(L"luid_0x{:08x}_0x{:08x}", high, low);
+}
+
 // Sum process contexts belonging to the same physical engine, then select
 // the busiest engine. Distinct GPUs/engines must not be added together.
 inline double AggregateGpuEngines(const std::vector<std::pair<std::wstring, double>>& samples,
+    const std::map<std::wstring, unsigned>& hardware_adapters,
     std::wstring* selected_engine = nullptr, const std::wstring& preferred_engine = {}) {
     std::map<std::wstring, double> engines;
     std::map<std::wstring,double> unique_samples;
@@ -27,14 +38,16 @@ inline double AggregateGpuEngines(const std::vector<std::pair<std::wstring, doub
         engines[name.substr(luid,type-luid)]+=value;
     }
     if (selected_engine) selected_engine->clear();
-    if (engines.empty()) return -1.0;
     double busiest = -1;
     for (const auto& [engine, value] : engines) {
+        // PDH includes software renderers and stale, disconnected adapters.
+        if (!hardware_adapters.contains(GpuAdapterKey(engine))) continue;
         if (value > busiest || (value == busiest && engine == preferred_engine)) {
             busiest = value;
             if (selected_engine) *selected_engine = engine;
         }
     }
+    if (busiest < 0.0) return -1.0;
     return std::clamp(busiest, 0.0, 100.0);
 }
 }

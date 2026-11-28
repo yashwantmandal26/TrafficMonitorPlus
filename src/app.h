@@ -107,6 +107,7 @@ private:
 
     /// Update the tray icon tooltip text with current stats.
     void UpdateTrayTooltip();
+    void UpdateTaskbarTooltip(const TelemetryData& data);
 
     /// Build and show the tray context menu.
     void ShowTrayMenu();

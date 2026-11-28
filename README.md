@@ -4,9 +4,25 @@ A lightweight Windows taskbar monitor with **Quick Panel**, live per-app network
 
 ## Download and install
 
-[**Download Setup EXE (recommended)**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.0-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.0-windows-x64.zip) · [All releases](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases)
+[**Download Setup EXE (recommended)**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.1-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.1-windows-x64.zip) · [All releases](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases)
 
-1. Download **TrafficMonitorPlus-2.0.0-Setup-x64.exe** from the latest release.
+### Quick install via PowerShell or CMD
+
+Install the latest signed-checksum-verified Setup EXE in one command (approve the Windows UAC prompt when shown):
+
+**PowerShell:**
+```powershell
+irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1 | iex
+```
+
+**Command Prompt (CMD):**
+```cmd
+powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1 | iex"
+```
+
+### Manual Setup EXE
+
+1. Download **TrafficMonitorPlus-2.0.1-Setup-x64.exe** from the latest release.
 2. Run the setup wizard and approve the Windows administrator prompt. The required Microsoft Visual C++ runtime is bundled.
 3. Launch TrafficMonitorPlus from the Start menu. Click the taskbar monitor to open Quick Panel; right-click for Settings and Exit.
 

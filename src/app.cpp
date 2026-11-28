@@ -450,11 +450,7 @@ LRESULT CALLBACK App::MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                         app.m_win_usage_backoff_sec = std::min(app.m_win_usage_backoff_sec * 2, 30);
                     }
                 }
-                if (app.m_taskbar) {
-                    const auto date = UsageHistory::LocalDate();
-                    const auto date_w = Utf8ToWide(date);
-                    app.m_taskbar->SetUsageTooltip(UsageTooltip(app.GetUsageSnapshot(),app.m_usage.Day(date),date_w));
-                }
+                if (app.m_telemetry) app.UpdateTaskbarTooltip(app.m_telemetry->GetLatestData());
                 if (app.m_settings_window) {
                     app.m_settings_window->RefreshReadouts();
                 }
@@ -735,12 +731,7 @@ void App::OnTimer() {
             m_last_win_usage_fetch = now;
             RefreshWindowsUsageAsync();
         }
-        if (m_taskbar) {
-            const auto date = UsageHistory::LocalDate();
-            const auto date_w = Utf8ToWide(date);
-            const auto snap = GetUsageSnapshot();
-            m_taskbar->SetUsageTooltip(UsageTooltip(snap,m_usage.Day(date),date_w));
-        }
+        UpdateTaskbarTooltip(data);
         if (now - m_usage_saved >= std::chrono::seconds(30)) {
             m_usage.Save(GetConfigPath().parent_path() / L"usage-history.json");
             if(m_live_network)m_live_network->SaveHistory(GetConfigPath().parent_path()/L"live-app-usage.json");
@@ -807,6 +798,24 @@ void App::OnTimer() {
         m_tick_count = 0;
         UpdateTrayTooltip();
     }
+}
+
+void App::UpdateTaskbarTooltip(const TelemetryData& data) {
+    if (!m_taskbar || !m_settings) return;
+    const auto date = UsageHistory::LocalDate();
+    auto tip = UsageTooltip(GetUsageSnapshot(), m_usage.Day(date), Utf8ToWide(date));
+    const auto append_temperature = [&](const wchar_t* device, double raw, const TemperatureSummary& summary) {
+        tip += std::format(L"\n\n{} now {}   |   30s peak {}", device, FormatTemperature(raw),
+                           FormatTemperature(summary.peak_celsius));
+        if (!summary.sensor.empty()) tip += L"\n" + summary.sensor;
+    };
+    if (m_settings->items.at(DisplayItem::CpuTemp).enabled) {
+        append_temperature(L"CPU", data.cpu_temp_celsius, data.cpu_temperature_summary);
+    }
+    if (m_settings->items.at(DisplayItem::GpuTemp).enabled) {
+        append_temperature(L"GPU", data.gpu_temp_celsius, data.gpu_temperature_summary);
+    }
+    m_taskbar->SetUsageTooltip(tip);
 }
 
 void App::UpdateTrayTooltip() {

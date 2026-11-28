@@ -61,6 +61,7 @@ void HardwareMonitor::Init() {
             }
         } catch (...) {
             m_cpu_temp=m_gpu_temp=m_gpu_usage=-1;
+            m_cpu_temperature_source = m_gpu_temperature_source = L"Unavailable";
             m_sensor_error=L"Sensor worker failed. Other monitoring remains available.";
             Publish();
         }
@@ -77,10 +78,14 @@ bool HardwareMonitor::WaitForFirstSample(std::chrono::milliseconds timeout) {
 void HardwareMonitor::Publish() {
     {
         std::lock_guard lock(m_snapshot_mutex);
+        m_published_at = std::chrono::steady_clock::now();
         m_published_cpu=m_cpu_temp; m_published_gpu=m_gpu_temp; m_published_usage=m_gpu_usage;
         m_published_available=m_available; m_published_prefix=m_gpu_prefix;
+        m_published_cpu_temperature_summary = m_cpu_temperature_history.Record(
+            m_published_at, m_cpu_temp, m_cpu_temperature_source);
+        m_published_gpu_temperature_summary = m_gpu_temperature_history.Record(
+            m_published_at, m_gpu_temp, m_gpu_temperature_source, m_gpu_temperature_id);
         m_published_status=BuildStatus(); m_ready=true;
-        m_published_at=std::chrono::steady_clock::now();
     }
     m_ready_cv.notify_all();
 }
@@ -98,29 +103,41 @@ void HardwareMonitor::InitializeSensors() {
 }
 
 void HardwareMonitor::DetectGpuType() {
-    m_gpu_prefix=L"GPU:";m_hardware_gpu_count=m_nvidia_gpu_count=0;
-    m_gpu_vendors.clear();m_gpu_labels.clear();
     HMODULE dxgi=LoadLibraryExW(L"dxgi.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
     if(!dxgi)return;
     using CreateFactory=HRESULT(WINAPI*)(REFIID,void**);
     auto create=reinterpret_cast<CreateFactory>(GetProcAddress(dxgi,"CreateDXGIFactory1"));
+    std::map<std::wstring, unsigned> vendors;
+    bool complete = false;
     {
         ComPtr<IDXGIFactory1> factory;
         if(create&&SUCCEEDED(create(IID_PPV_ARGS(&factory)))){
             for(UINT i=0;;++i){
                 ComPtr<IDXGIAdapter1> adapter;
-                if(factory->EnumAdapters1(i,&adapter)!=S_OK)break;
+                const auto status = factory->EnumAdapters1(i, &adapter);
+                if (status != S_OK) {
+                    complete = status == DXGI_ERROR_NOT_FOUND;
+                    break;
+                }
                 DXGI_ADAPTER_DESC1 desc{};
-                if(FAILED(adapter->GetDesc1(&desc))||(desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE))continue;
-                ++m_hardware_gpu_count;
-                if(desc.VendorId==0x10DE)++m_nvidia_gpu_count;
+                if (FAILED(adapter->GetDesc1(&desc))) break;
+                if (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;
                 const auto key=std::format(L"luid_0x{:08x}_0x{:08x}",static_cast<unsigned>(desc.AdapterLuid.HighPart),desc.AdapterLuid.LowPart);
-                m_gpu_vendors[key]=desc.VendorId;
+                vendors[key] = desc.VendorId;
             }
         }
     }
     FreeLibrary(dxgi);
-    if(m_hardware_gpu_count==1)m_gpu_prefix=GetActiveGpuLabel(m_gpu_vendors.begin()->first);
+    // Keep the previous inventory if display reconfiguration interrupted enumeration.
+    if (!complete) return;
+    std::erase_if(m_gpu_labels, [&](const auto& entry) { return !vendors.contains(entry.first); });
+    m_gpu_vendors = std::move(vendors);
+    m_hardware_gpu_count = m_gpu_vendors.size();
+    m_nvidia_gpu_count = std::count_if(m_gpu_vendors.begin(), m_gpu_vendors.end(),
+        [](const auto& entry) { return entry.second == 0x10DE; });
+    if (!m_gpu_vendors.contains(GpuAdapterKey(m_active_gpu_engine))) m_active_gpu_engine.clear();
+    if (m_hardware_gpu_count == 1) m_gpu_prefix = GetActiveGpuLabel(m_gpu_vendors.begin()->first);
+    else m_gpu_prefix = GetActiveGpuLabel(m_active_gpu_engine);
 }
 
 bool HardwareMonitor::InitPdhGpu() {
@@ -169,7 +186,7 @@ void HardwareMonitor::PollPdhGpu() {
             samples.emplace_back(items[i].szName, items[i].FmtValue.doubleValue);
     }
     std::wstring selected_engine;
-    const auto usage = AggregateGpuEngines(samples, &selected_engine, m_active_gpu_engine);
+    const auto usage = AggregateGpuEngines(samples, m_gpu_vendors, &selected_engine, m_active_gpu_engine);
     if (usage >= 0) {
         m_gpu_usage = usage;
         m_gpu_source = L"Windows GPU Engine counters (busiest physical engine)";
@@ -205,13 +222,15 @@ std::wstring HardwareMonitor::GetActiveGpuLabel(const std::wstring& engine) {
         }
         FreeLibrary(module);
     }
-    m_gpu_labels[key] = label;
+    if (label != L"GPU:") m_gpu_labels[key] = label;
     return label;
 }
 
 std::wstring HardwareMonitor::GetStatus() const {
     std::lock_guard lock(m_snapshot_mutex);
-    return m_published_status;
+    const auto now = std::chrono::steady_clock::now();
+    return m_published_status + L"\r\nRecent CPU samples:" + m_cpu_temperature_history.DescribeRecentSamples(now) +
+        L"\r\nRecent GPU samples:" + m_gpu_temperature_history.DescribeRecentSamples(now);
 }
 
 std::wstring HardwareMonitor::BuildStatus() const {
@@ -316,6 +335,7 @@ void HardwareMonitor::ReadSensors() {
     m_cpu_temp = m_gpu_temp = m_gpu_usage = -1.0;
     m_cpu_temperature_source=L"Unavailable";
     m_gpu_temperature_source=L"Unavailable";
+    m_gpu_temperature_id.clear();
 
     const bool need_cpu=m_cpu_requested;
     const bool need_gpu=m_gpu_requested && !m_using_nvapi;
@@ -337,11 +357,17 @@ void HardwareMonitor::ReadSensors() {
         m_sensor_error = OpenHardwareMonitorApi::GetErrorMessage();
         if(need_cpu){
             const auto cpu=SelectCpuTemperature(m_ohm->AllCpuTemperature());
-            m_cpu_temp=cpu.value;m_cpu_temperature_source=cpu.source;
+            m_cpu_temp = cpu.value;
+            if (cpu.value > 0.0) m_cpu_temperature_source = cpu.source + L" (LibreHardwareMonitor)";
         }
         if(need_gpu){
             float gpu_t = m_ohm->GpuTemperature();
-            if (std::isfinite(gpu_t) && gpu_t > 0.0f && gpu_t <= 150.0f){m_gpu_temp = static_cast<double>(gpu_t);m_gpu_temperature_source=L"LibreHardwareMonitor (single adapter)";}
+            if (CanUseUnidentifiedGpuSensor(m_hardware_gpu_count) &&
+                std::isfinite(gpu_t) && gpu_t > 0.0f && gpu_t <= 150.0f) {
+                m_gpu_temp = static_cast<double>(gpu_t);
+                m_gpu_temperature_source = L"LibreHardwareMonitor (sensor type unavailable)";
+                m_gpu_temperature_id = m_gpu_vendors.begin()->first;
+            }
             float gpu_u = m_ohm->GpuUsage();
             if (std::isfinite(gpu_u) && gpu_u >= 0.0f && gpu_u <= 100.0f) m_gpu_usage = static_cast<double>(gpu_u);
         }
@@ -369,15 +395,21 @@ void HardwareMonitor::PollNvApi() {
     // The legacy bridge/NVAPI handles have no per-adapter LUID. Only use the
     // sole NVIDIA handle when it unambiguously matches the active PDH adapter.
     if(m_nvGpuCount!=1||m_nvidia_gpu_count!=1)return;
+    std::wstring adapter_key;
     if(m_gpu_source==L"Windows GPU Engine counters (busiest physical engine)"){
-        const auto key=GpuAdapterKey(m_active_gpu_engine);
-        const auto vendor=m_gpu_vendors.find(key);
+        adapter_key=GpuAdapterKey(m_active_gpu_engine);
+        const auto vendor=m_gpu_vendors.find(adapter_key);
         if(vendor==m_gpu_vendors.end()||!CanUseNvidiaSensor(vendor->second,m_nvidia_gpu_count,m_nvGpuCount))return;
     }else{
         // PDH may have stopped after an integrated-GPU sample. A fallback
         // NVIDIA temperature must replace that old label as well as the value.
         m_gpu_prefix=L"GPU:";
-        for(const auto& [key,vendor]:m_gpu_vendors)if(vendor==0x10DE){m_gpu_prefix=GetActiveGpuLabel(key);break;}
+        for (const auto& [key, vendor] : m_gpu_vendors) {
+            if (vendor != 0x10DE) continue;
+            adapter_key = key;
+            m_gpu_prefix = GetActiveGpuLabel(key);
+            break;
+        }
     }
 
     // Read GPU usage %
@@ -401,7 +433,8 @@ void HardwareMonitor::PollNvApi() {
         if (m_NvAPI_GPU_GetThermalSettings(primaryGpu, 15, &settings) == 0) {
             for(unsigned i=0;i<(std::min)(settings.count,3u);++i)if(settings.sensor[i].target==1&&settings.sensor[i].currentTemp>0&&settings.sensor[i].currentTemp<=150) {
                 m_gpu_temp = static_cast<double>(settings.sensor[i].currentTemp);
-                m_gpu_temperature_source=L"NVIDIA NVAPI (verified adapter)";
+                m_gpu_temperature_source = L"GPU core (NVIDIA NVAPI)";
+                m_gpu_temperature_id = std::format(L"{}:{}:{}", adapter_key, settings.sensor[i].controller, i);
                 break;
             }
         }

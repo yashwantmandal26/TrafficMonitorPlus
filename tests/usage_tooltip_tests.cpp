@@ -17,7 +17,9 @@ int main() {
     if(!search.input)search.input=FindWindowExW(FindWindowW(L"Shell_TrayWnd",nullptr),nullptr,L"TrafficMonitorPlusTaskbar",L"TrafficMonitorPlus Taskbar Input");
     if(!search.tooltip){std::cerr<<"Missing native usage tooltip\n";return 1;}
     if(!search.input){std::cerr<<"Missing full-area input surface\n";return 1;}
-    const std::wstring message=L"Today (2026-11-05)\nDownload: 120 MB\nUpload: 30 MB\nCombined: 150 MB";
+    const std::wstring message=L"Today (2026-11-05)\nDownload: 120 MB\nUpload: 30 MB\nCombined: 150 MB"
+        L"\n\nCPU now 48\u00b0C   |   30s peak 90\u00b0C\nCPU Package (LibreHardwareMonitor)"
+        L"\n\nGPU now 46\u00b0C   |   30s peak 61\u00b0C\nGPU core (NVIDIA NVAPI)";
     host.SetUsageTooltip(message);
     wchar_t text[512]{};
     TOOLINFOW tool{sizeof(tool)};tool.hwnd=host.GetHwnd();tool.uId=reinterpret_cast<UINT_PTR>(search.input);tool.lpszText=text;

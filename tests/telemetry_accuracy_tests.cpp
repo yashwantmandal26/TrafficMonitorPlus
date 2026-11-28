@@ -3,6 +3,7 @@
 #include "telemetry/usage_accounting.h"
 #include "telemetry/gpu_usage.h"
 #include "telemetry/cpu_temperature.h"
+#include "telemetry/temperature_history.h"
 #include "telemetry/network_monitor.h"
 #include "telemetry/memory_monitor.h"
 #include "utils/string_utils.h"
@@ -33,6 +34,38 @@ int main(){
     check(GpuAdapterKey(L"luid_0x00000000_0x0000C6F4_phys_0_eng_9")==L"luid_0x00000000_0x0000c6f4","GPU adapter IDs normalize PDH hexadecimal casing");
     check(SelectCpuTemperature({{L"Distance to TjMax",20.0f},{L"CPU Package",52.0f},{L"Core #1",70.0f}}).value==52,"CPU package is selected instead of distance or a random core");
     check(SelectCpuTemperature({{L"CPU Package",NAN},{L"ACPI",55.0f}}).value<0,"unidentified/invalid temperatures are not guessed");
+    using namespace std::chrono_literals;
+    const auto start = TemperatureHistory::Clock::time_point{};
+    TemperatureHistory cpu_temperatures;
+    cpu_temperatures.Record(start, 40, L"CPU Package");
+    cpu_temperatures.Record(start + 1s, 40, L"CPU Package");
+    const auto spike = cpu_temperatures.Record(start + 2s, 90, L"CPU Package");
+    check(std::lround(spike.average_celsius)==57 && spike.peak_celsius==90 && spike.sensor==L"CPU Package",
+          "rolling average damps one spike and the raw peak stays visible");
+    cpu_temperatures.Record(start + 3s, 90, L"CPU Package");
+    const auto sustained = cpu_temperatures.Record(start + 4s, 90, L"CPU Package");
+    check(sustained.average_celsius==90 && sustained.peak_celsius==90,
+          "sustained heating catches up as the older samples expire");
+    const auto changed = cpu_temperatures.Record(start + 5s, 48, L"Core Average");
+    check(changed.average_celsius==48 && changed.peak_celsius==48,
+          "a different CPU sensor starts fresh");
+    const auto trace = cpu_temperatures.DescribeRecentSamples(start + 5s);
+    check(trace.find(L"90.0 C (CPU Package)")!=std::wstring::npos && trace.find(L"48.0 C (Core Average)")!=std::wstring::npos,
+          "diagnostics retain raw measurements across a sensor change");
+    const auto unavailable = cpu_temperatures.Record(start + 6s, NAN, L"Core Average");
+    check(unavailable.average_celsius<0 && unavailable.peak_celsius<0 && unavailable.sensor.empty(),
+          "missing readings never reuse a previous temperature");
+    check(cpu_temperatures.Record(start + 7s, 36, L"Core Average").peak_celsius==36,
+          "returning sensor starts fresh after missing data");
+    TemperatureHistory gpu_temperatures;
+    gpu_temperatures.Record(start, 95, L"GPU core", L"adapter A");
+    const auto other_gpu = gpu_temperatures.Record(start + 1s, 45, L"GPU core", L"adapter B");
+    check(other_gpu.average_celsius==45 && other_gpu.peak_celsius==45,
+          "identical sensor names on different adapters stay independent");
+    gpu_temperatures.Record(start + 2s, 88, L"GPU core", L"adapter B");
+    check(gpu_temperatures.Record(start + 31s, 46, L"GPU core", L"adapter B").peak_celsius==88 &&
+          gpu_temperatures.Record(start + 32s, 46, L"GPU core", L"adapter B").peak_celsius==46,
+          "raw peak expires after 30 seconds");
     UsageWindowAccumulator day;
     const auto key=UsageIdentity(L"adapter-1",L"WiFi");
     day.Add(key,{100,20});day.Add(UsageIdentity(L"ADAPTER-1",L"WiFi"),{100,20});

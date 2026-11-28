@@ -1,6 +1,7 @@
 // TrafficMonitorPlus - Hardware Sensor Monitor (CPU/GPU Temp & Load)
 #pragma once
 #include "pch.h"
+#include "telemetry/temperature_history.h"
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <thread>
@@ -11,6 +12,8 @@ namespace tmp {
 struct HardwareReadout {
     double cpu_temperature=-1, gpu_temperature=-1, gpu_usage=-1;
     std::wstring gpu_prefix=L"GPU:";
+    TemperatureSummary cpu_temperature_summary;
+    TemperatureSummary gpu_temperature_summary;
 };
 
 class HardwareMonitor {
@@ -32,7 +35,8 @@ public:
     HardwareReadout GetReadout() const {
         std::lock_guard lock(m_snapshot_mutex);
         if(!m_ready||std::chrono::steady_clock::now()-m_published_at>std::chrono::milliseconds((std::max)(3000,m_interval_ms.load()*3)))return {};
-        return {m_published_cpu,m_published_gpu,m_published_usage,m_published_prefix};
+        return {m_published_cpu,m_published_gpu,m_published_usage,m_published_prefix,
+                m_published_cpu_temperature_summary,m_published_gpu_temperature_summary};
     }
 
     bool IsAvailable() const { std::lock_guard lock(m_snapshot_mutex); return m_published_available; }
@@ -58,6 +62,8 @@ private:
     std::chrono::steady_clock::time_point m_published_at{};
     double m_published_cpu=-1,m_published_gpu=-1,m_published_usage=-1;
     std::wstring m_published_prefix=L"GPU:", m_published_status=L"Sensors are initializing in the background...";
+    TemperatureHistory m_cpu_temperature_history, m_gpu_temperature_history;
+    TemperatureSummary m_published_cpu_temperature_summary, m_published_gpu_temperature_summary;
     bool TryInitOpenHardware();
     bool TryInitNvApi();
     void PollNvApi();
@@ -74,7 +80,7 @@ private:
     double m_cpu_temp = -1.0;
     double m_gpu_usage = -1.0;
     double m_gpu_temp = -1.0;
-    std::wstring m_gpu_prefix = L"dGPU: ";
+    std::wstring m_gpu_prefix = L"GPU:";
 
     HQUERY m_gpu_query = nullptr;
     HCOUNTER m_gpu_counter = nullptr;
@@ -84,6 +90,7 @@ private:
     std::wstring m_gpu_error;
     std::wstring m_gpu_source = L"Unavailable";
     std::wstring m_gpu_temperature_source=L"Unavailable";
+    std::wstring m_gpu_temperature_id;
     std::wstring m_active_gpu_engine;
     std::map<std::wstring, std::wstring> m_gpu_labels;
     std::map<std::wstring,unsigned> m_gpu_vendors;

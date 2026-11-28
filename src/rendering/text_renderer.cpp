@@ -36,6 +36,12 @@ std::wstring FormatHz(int hz) {
     return std::format(L"{} Hz", hz);
 }
 
+std::wstring FormatTaskbarTemperature(double raw, const TemperatureSummary& summary, bool show_unit) {
+    if (!std::isfinite(raw) || raw < 0.0) return L"--";
+    const double display = std::round(summary.average_celsius >= 0.0 ? summary.average_celsius : raw);
+    return show_unit ? FormatTemperature(display) : std::format(L"{:.0f}", display);
+}
+
 } // anonymous namespace
 
 // ─── TextRenderer ─────────────────────────────────────────────
@@ -70,13 +76,7 @@ std::wstring TextRenderer::FormatValue(DisplayItem item, const TelemetryData& da
                 ? FormatPercent(data.cpu_usage_percent)
                 : std::format(L"{}", std::lround(std::clamp(data.cpu_usage_percent, 0.0, 100.0)));
         case DisplayItem::CpuTemp:
-            if (!std::isfinite(data.cpu_temp_celsius) || data.cpu_temp_celsius < 0.0) return L"--";
-            if (!show_unit) {
-                if (std::abs(data.cpu_temp_celsius - std::round(data.cpu_temp_celsius)) > 0.0001)
-                    return std::format(L"{:.1f}", data.cpu_temp_celsius);
-                return std::format(L"{:.0f}", data.cpu_temp_celsius);
-            }
-            return FormatTemperature(data.cpu_temp_celsius);
+            return FormatTaskbarTemperature(data.cpu_temp_celsius, data.cpu_temperature_summary, show_unit);
         case DisplayItem::RamUsage:
             if (!std::isfinite(data.ram_usage_percent) || data.ram_usage_percent < 0.0) return L"--";
             return show_unit
@@ -88,13 +88,7 @@ std::wstring TextRenderer::FormatValue(DisplayItem item, const TelemetryData& da
                 ? FormatPercent(data.gpu_usage_percent)
                 : std::format(L"{}", std::lround(std::clamp(data.gpu_usage_percent, 0.0, 100.0)));
         case DisplayItem::GpuTemp:
-            if (!std::isfinite(data.gpu_temp_celsius) || data.gpu_temp_celsius < 0.0) return L"--";
-            if (!show_unit) {
-                if (std::abs(data.gpu_temp_celsius - std::round(data.gpu_temp_celsius)) > 0.0001)
-                    return std::format(L"{:.1f}", data.gpu_temp_celsius);
-                return std::format(L"{:.0f}", data.gpu_temp_celsius);
-            }
-            return FormatTemperature(data.gpu_temp_celsius);
+            return FormatTaskbarTemperature(data.gpu_temp_celsius, data.gpu_temperature_summary, show_unit);
         case DisplayItem::BatteryWattage:
             if (!std::isfinite(data.battery_wattage)) return L"--";
             return show_unit

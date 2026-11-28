@@ -60,6 +60,19 @@ int main() {
         settings.download_color_threshold_mb=settings.upload_color_threshold_mb=80;
         settings.battery_color_threshold_w=settings.frequency_color_threshold_ghz=80;
         text.SetThresholds(settings);
+        auto spike = high;
+        spike.cpu_temperature_summary = {56.7, 95, L"CPU Package"};
+        spike.gpu_temp_celsius = 91;
+        spike.gpu_temperature_summary = {59.4, 91, L"GPU core"};
+        tmp::DisplayItemConfig temp_without_units{true, 1, L""};
+        temp_without_units.show_unit = false;
+        const auto temperatures = text.PrepareItems(spike, {{tmp::DisplayItem::CpuTemp, {true, 0, L""}},
+            {tmp::DisplayItem::GpuTemp, temp_without_units}}, true);
+        if (temperatures.size() != 2 || temperatures[0].value != L"57\u00b0C" || temperatures[1].value != L"59" ||
+            !same(temperatures[0].value_color, red) || !same(temperatures[1].value_color, red)) {
+            std::cerr << "Temperatures must show rounded averages and respond to raw thermal thresholds\n";
+            ++failures;
+        }
         const std::map<tmp::DisplayItem,COLORREF> custom_values={{tmp::DisplayItem::CpuUsage,RGB(0,255,0)}};
         for(auto metric:{tmp::DisplayItem::CpuUsage,tmp::DisplayItem::GpuUsage,tmp::DisplayItem::RamUsage,
                          tmp::DisplayItem::CpuTemp,tmp::DisplayItem::GpuTemp,
