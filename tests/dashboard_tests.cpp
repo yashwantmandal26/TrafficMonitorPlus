@@ -82,6 +82,7 @@ int main(int argc,char** argv){
         SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_RETURN,0);UpdateWindow(w.GetHwnd());check(!w.IsConfirmingKill(),"Enter defaults to Cancel");
         click(200);click(51);
         click(5);click(10);check(tmp::FlyoutWindowTestAccess::firstPid(w)==118,"memory sort uses all processes");
+        const auto sortAtTop=tmp::FlyoutWindowTestAccess::rect(w,10);
         const int topOffset=tmp::FlyoutWindowTestAccess::page(w);
         SendMessageW(w.GetHwnd(),WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);UpdateWindow(w.GetHwnd());
         check(tmp::FlyoutWindowTestAccess::page(w)>topOffset,"process wheel scrolls pixels");
@@ -94,10 +95,15 @@ int main(int argc,char** argv){
         SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_END,0);UpdateWindow(w.GetHwnd());
         check(bottom==tmp::FlyoutWindowTestAccess::page(w)&&bottom>64,"thumb drag reaches exact end");
         check(tmp::FlyoutWindowTestAccess::fits(w),"scrolled controls are clipped to viewport");
+        const auto sortAtBottom=tmp::FlyoutWindowTestAccess::rect(w,10);
+        check(sortAtBottom.top==sortAtTop.top&&sortAtBottom.bottom==sortAtTop.bottom,"process sorting stays visible while scrolling");
         SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_HOME,0);UpdateWindow(w.GetHwnd());check(tmp::FlyoutWindowTestAccess::page(w)==0,"Home returns to top");
         click(6);pump(150);UpdateWindow(w.GetHwnd());check(reads==storage_before_open+1,"storage opens asynchronously");
         click(102);check(opened==L'C',"open first drive");
+        const auto refreshAtTop=tmp::FlyoutWindowTestAccess::rect(w,13);
         SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_END,0);UpdateWindow(w.GetHwnd());click(108);check(opened==L'I',"last drive reachable by scrolling");
+        const auto refreshAtBottom=tmp::FlyoutWindowTestAccess::rect(w,13);
+        check(refreshAtBottom.top==refreshAtTop.top&&refreshAtBottom.bottom==refreshAtTop.bottom,"storage refresh stays visible while scrolling");
         SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_HOME,0);UpdateWindow(w.GetHwnd());click(13);pump(150);UpdateWindow(w.GetHwnd());check(reads==storage_before_open+2,"explicit storage refresh");
         const int before=reads;for(int i=0;i<10;++i)SendMessageW(w.GetHwnd(),WM_PAINT,0,0);check(reads==before,"paint never queries drives");
         pump(5100);w.UpdateData(data,processes);pump(150);UpdateWindow(w.GetHwnd());check(reads==before+1,"visible storage refresh");

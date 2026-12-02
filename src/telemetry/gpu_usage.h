@@ -9,11 +9,34 @@
 #include <string_view>
 
 namespace tmp {
+enum class GpuAdapterType { Unknown, Integrated, Discrete };
+
 inline std::wstring GpuAdapterKey(std::wstring_view engine) {
     unsigned high = 0, low = 0;
     const std::wstring text(engine);
     if (std::swscanf(text.c_str(), L"luid_0x%x_0x%x", &high, &low) != 2) return {};
     return std::format(L"luid_0x{:08x}_0x{:08x}", high, low);
+}
+
+inline bool HasDedicatedGpu(const std::map<std::wstring, GpuAdapterType>& adapter_types) {
+    return std::any_of(adapter_types.begin(), adapter_types.end(),
+        [](const auto& entry) { return entry.second == GpuAdapterType::Discrete; });
+}
+
+inline std::wstring SelectGpuPrefix(
+    const std::wstring& engine,
+    const std::map<std::wstring, GpuAdapterType>& adapter_types,
+    bool has_dedicated_gpu) {
+    if (!has_dedicated_gpu) return L"GPU:";
+    const auto key = GpuAdapterKey(engine);
+    if (key.empty()) return L"GPU:";
+    const auto found = adapter_types.find(key);
+    if (found == adapter_types.end()) return L"GPU:";
+    switch (found->second) {
+        case GpuAdapterType::Integrated: return L"iGPU:";
+        case GpuAdapterType::Discrete:   return L"dGPU:";
+        default:                         return L"GPU:";
+    }
 }
 
 // Sum process contexts belonging to the same physical engine, then select

@@ -4,7 +4,7 @@ A lightweight Windows taskbar monitor with **Quick Panel**, live per-app network
 
 ## Download and install
 
-[**Download Setup EXE (recommended)**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.1-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.1-windows-x64.zip) · [All releases](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases)
+[**Download Setup EXE (recommended)**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.2-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.2-windows-x64.zip) · [All releases](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases)
 
 ### Quick install via PowerShell or CMD
 
@@ -22,7 +22,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubus
 
 ### Manual Setup EXE
 
-1. Download **TrafficMonitorPlus-2.0.1-Setup-x64.exe** from the latest release.
+1. Download **TrafficMonitorPlus-2.0.2-Setup-x64.exe** from the latest release.
 2. Run the setup wizard and approve the Windows administrator prompt. The required Microsoft Visual C++ runtime is bundled.
 3. Launch TrafficMonitorPlus from the Start menu. Click the taskbar monitor to open Quick Panel; right-click for Settings and Exit.
 
@@ -45,6 +45,8 @@ Use Windows **Installed apps → TrafficMonitorPlus → Uninstall** for the Setu
 - Uploading/downloading rows show current app speeds. Their **×** buttons open a confirmation; browser process groups and specific Windows services are verified before closing/stopping.
 - Daily per-app totals use Windows records when available, with clearly labelled **tracked since** history otherwise. Traffic from before tracking started is not invented.
 - Pin keeps the panel open. Esc closes it. `Win + Shift + M` opens Quick Panel.
+- Devices without a dedicated GPU display `GPU:` instead of `iGPU:` or `dGPU:` (dedicated/hybrid GPU systems show `iGPU:`/`dGPU:` for the active adapter).
+- Temperatures use exponential smoothing with 30-second peak tooltips.
 
 Live per-app traffic and some hardware sensors need administrator access. Protected system processes and failed service stop requests are reported rather than bypassed. Temperatures and battery power can be unavailable on unsupported hardware. [Measurement details](docs/TELEMETRY_ACCURACY.md).
 

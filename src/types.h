@@ -9,7 +9,7 @@ namespace tmp {
 // ─── Version ───────────────────────────────────────────
 constexpr int VERSION_MAJOR = 2;
 constexpr int VERSION_MINOR = 0;
-constexpr int VERSION_PATCH = 1;
+constexpr int VERSION_PATCH = 2;
 constexpr const wchar_t* APP_NAME       = L"TrafficMonitorPlus";
 constexpr const wchar_t* APP_MUTEX_NAME = L"Global\\TrafficMonitorPlus_SingleInstance";
 constexpr const wchar_t* CONFIG_FILE    = L"config.json";
@@ -38,7 +38,7 @@ inline const wchar_t* GetDefaultLabel(DisplayItem item) {
         case DisplayItem::CpuUsage:       return L"CPU:";
         case DisplayItem::CpuTemp:        return L"";           // shown as °C suffix (e.g. 45°C)
         case DisplayItem::RamUsage:       return L"RAM:";
-        case DisplayItem::GpuUsage:       return L"dGPU:";
+        case DisplayItem::GpuUsage:       return L"GPU:";
         case DisplayItem::GpuTemp:        return L"";
         case DisplayItem::BatteryWattage: return L"\u26A1";     // ⚡
         case DisplayItem::CpuFrequency:   return L"Freq:";
@@ -81,6 +81,13 @@ struct TemperatureSummary {
     std::wstring sensor;
 };
 
+inline double EffectiveTemperature(double raw, const TemperatureSummary& summary) {
+    if (!std::isfinite(raw) || raw < 0.0) return -1.0;
+    return std::isfinite(summary.average_celsius) && summary.average_celsius >= 0.0
+        ? summary.average_celsius
+        : raw;
+}
+
 struct TelemetryData {
     // Network
     double download_bytes_per_sec = -1.0;
@@ -101,7 +108,7 @@ struct TelemetryData {
     // GPU
     double gpu_usage_percent = -1.0;
     double gpu_temp_celsius  = -1.0;
-    std::wstring gpu_prefix  = L"dGPU:";
+    std::wstring gpu_prefix  = L"GPU:";
 
     // Battery
     double battery_wattage   = std::numeric_limits<double>::quiet_NaN(); // Positive charging, negative discharging; NaN unavailable.

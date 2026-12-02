@@ -12,7 +12,7 @@ The app displays measurements from Windows counters and supported sensor provide
 | CPU GHz | Windows-reported average current MHz across the queried logical processors, divided by 1000. It is not a measured maximum boost clock. Zero/failed readings are unavailable. Frequency is unavailable on multi-group systems rather than misreporting one group as the whole system. |
 | CPU temperature | An identified package/die/core sensor from the hardware provider. Package/die readings have explicit selection priority. ACPI thermal zones and distance-to-TjMax are not substituted for CPU temperature. |
 | RAM | Physical total and available memory from GlobalMemoryStatusEx; used = total - available. Percentage uses those same byte counts. Inconsistent snapshots are rejected. |
-| GPU % | Process contexts are grouped into physical engines; the busiest engine is selected. Different GPUs and different engines are not added into one percentage. Exact duplicate counter instances are counted once. |
+| GPU % | Process contexts are grouped into physical engines; the busiest engine is selected. Different GPUs and different engines are not added into one percentage. Exact duplicate counter instances are counted once. Systems without a dedicated (discrete) GPU display `GPU:` rather than `iGPU:` or `dGPU:`. |
 | GPU temperature | Only a provider reading whose adapter identity is unambiguous. The legacy managed bridge exposes no adapter ID, so its GPU values are not combined with another GPU on hybrid systems. A sole NVIDIA handle can supply temperature only when it matches the active adapter's vendor. Ambiguous multi-NVIDIA temperatures remain unavailable. |
 | Network speed | Byte-counter change for one selected interface divided by actual elapsed time, including subsecond intervals. Adapter index/LUID changes establish a new baseline and do not create a traffic spike. This includes traffic at that interface, not just web downloads. |
 | Session traffic | Integer byte deltas counted once for the selected interface. Changing units or repainting does not add traffic. |
@@ -33,7 +33,7 @@ UI values are rounded for readability; internal network/history byte counts rema
 
 ## Windows and hardware support
 
-The supplied build targets **Windows 10 1809+ and Windows 11, x64**. Optional DXCore classification is dynamically loaded; older Windows 10 systems can retain a neutral GPU label. Unsupported appearance attributes do not prevent basic telemetry. The supplied sensor bridge does not support native ARM64 or 32-bit builds.
+The supplied build targets **Windows 10 1809+ and Windows 11, x64**. Systems without a dedicated (discrete) GPU retain the neutral `GPU:` label instead of `iGPU:` or `dGPU:`. Optional DXCore classification is dynamically loaded; older Windows 10 systems also retain a neutral `GPU:` label. Unsupported appearance attributes do not prevent basic telemetry. The supplied sensor bridge does not support native ARM64 or 32-bit builds.
 
 Temperature access depends on the CPU/GPU, firmware, vendor driver, permissions, and the optional hardware-access provider. The UI continues with unavailable sensor fields when those requirements are not met. The app cannot certify the physical calibration of a vendor's sensor or make unsupported hardware expose measurements.
 

@@ -287,7 +287,9 @@ void SettingsWindow::Render(){
         m_renderer->GetTarget()->PopAxisAlignedClip();
         Card(206,266,286,96);Card(508,266,290,96);
         Text(L"TODAY'S DATA",225,280,240,10,true,RGBF(0x91A0B9));Text(FormatMemory(usage.first.Combined()),225,304,240,24,true);
-        Text(L"CPU TEMPERATURE",527,280,240,10,true,RGBF(0x91A0B9));Text(FormatTemperature(data.cpu_temp_celsius),527,304,240,24,true,RGBF(0x74BDFF));
+        const double cpu_temp = EffectiveTemperature(data.cpu_temp_celsius, data.cpu_temperature_summary);
+        const double cpu_display = cpu_temp >= 0.0 ? std::round(cpu_temp) : cpu_temp;
+        Text(L"CPU TEMPERATURE",527,280,240,10,true,RGBF(0x91A0B9));Text(FormatTemperature(cpu_display),527,304,240,24,true,RGBF(0x74BDFF));
         Card(206,378,592,136);
         Toggle(395,L"Start with Windows",L"Sign in and your widget is ready, with sensor privileges.",m_draft.auto_start,224,552);
         Toggle(452,L"Hide for full-screen apps",L"Keep games and videos distraction-free.",m_draft.hide_on_fullscreen,224,552);

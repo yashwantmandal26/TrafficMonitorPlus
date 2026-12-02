@@ -37,8 +37,9 @@ std::wstring FormatHz(int hz) {
 }
 
 std::wstring FormatTaskbarTemperature(double raw, const TemperatureSummary& summary, bool show_unit) {
-    if (!std::isfinite(raw) || raw < 0.0) return L"--";
-    const double display = std::round(summary.average_celsius >= 0.0 ? summary.average_celsius : raw);
+    const double effective = EffectiveTemperature(raw, summary);
+    if (effective < 0.0) return L"--";
+    const double display = std::round(effective);
     return show_unit ? FormatTemperature(display) : std::format(L"{:.0f}", display);
 }
 
@@ -117,8 +118,8 @@ float TextRenderer::GetHeatFactor(DisplayItem item, const TelemetryData& data) {
         case DisplayItem::CpuUsage:value=data.cpu_usage_percent;limit=m_cpu_limit;break;
         case DisplayItem::RamUsage:value=data.ram_usage_percent;limit=m_ram_limit;break;
         case DisplayItem::GpuUsage:value=data.gpu_usage_percent;limit=m_gpu_limit;break;
-        case DisplayItem::CpuTemp:value=data.cpu_temp_celsius;limit=m_temp_limit;break;
-        case DisplayItem::GpuTemp:value=data.gpu_temp_celsius;limit=m_temp_limit;break;
+        case DisplayItem::CpuTemp:value=EffectiveTemperature(data.cpu_temp_celsius,data.cpu_temperature_summary);limit=m_temp_limit;break;
+        case DisplayItem::GpuTemp:value=EffectiveTemperature(data.gpu_temp_celsius,data.gpu_temperature_summary);limit=m_temp_limit;break;
         case DisplayItem::BatteryWattage:value=std::abs(data.battery_wattage);limit=m_battery_limit;break;
         case DisplayItem::CpuFrequency:value=data.cpu_freq_ghz;limit=m_frequency_limit;break;
         default:return -1;

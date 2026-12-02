@@ -80,8 +80,10 @@ private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void Render();
     void NormalizePage();
+    int ViewportTop() const;
     int ContentExtent() const;
     int MaxScroll() const;
+    D2D1_RECT_F ScrollThumb() const;
     void DragScrollbar(float y);
     void PrepareNetworkClose(const std::wstring& id);
     void OnLButtonUp(int x, int y);
@@ -100,7 +102,7 @@ private:
     int m_width = 480;
     int m_height = 632;
     int m_hover = -1, m_focus = -1, m_page = 0, m_scroll = 0;
-    int m_quick_filter = 0; // 0 = All Hogs, 1 = Data Hogs, 2 = System Hogs
+    int m_quick_filter = 0; // All, Network, CPU & RAM
     bool m_sort_memory = false, m_pinned = false, m_has_data = false;
     bool m_tracking = false;
     bool m_scroll_dragging = false;

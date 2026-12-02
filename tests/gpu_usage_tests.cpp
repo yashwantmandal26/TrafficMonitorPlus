@@ -61,5 +61,45 @@ int main() {
         ++failed;
     }
     check(tmp::AggregateGpuEngines({{idle_nvidia, 5}}, {}), -1);
+
+    const std::wstring igpu_key = L"luid_0x00000000_0x00000001";
+    const std::wstring dgpu_key = L"luid_0x00000000_0x00000002";
+    const std::map<std::wstring, tmp::GpuAdapterType> igpu_only = {
+        {igpu_key, tmp::GpuAdapterType::Integrated}
+    };
+    const std::map<std::wstring, tmp::GpuAdapterType> multi_igpu = {
+        {igpu_key, tmp::GpuAdapterType::Integrated},
+        {dgpu_key, tmp::GpuAdapterType::Integrated}
+    };
+    const std::map<std::wstring, tmp::GpuAdapterType> unknown_only = {
+        {igpu_key, tmp::GpuAdapterType::Unknown}
+    };
+    const std::map<std::wstring, tmp::GpuAdapterType> hybrid = {
+        {igpu_key, tmp::GpuAdapterType::Integrated},
+        {dgpu_key, tmp::GpuAdapterType::Discrete}
+    };
+    const std::map<std::wstring, tmp::GpuAdapterType> dgpu_only = {
+        {dgpu_key, tmp::GpuAdapterType::Discrete}
+    };
+    auto check_label = [&](const std::wstring& actual, const std::wstring& expected, const char* msg) {
+        if (actual != expected) { std::cerr << msg << '\n'; ++failed; }
+    };
+    if (tmp::HasDedicatedGpu(igpu_only) || tmp::HasDedicatedGpu(multi_igpu) ||
+        tmp::HasDedicatedGpu(unknown_only) || tmp::HasDedicatedGpu({})) {
+        std::cerr << "Devices without a discrete adapter must not report a dedicated GPU\n";
+        ++failed;
+    }
+    if (!tmp::HasDedicatedGpu(hybrid) || !tmp::HasDedicatedGpu(dgpu_only)) {
+        std::cerr << "Devices with a discrete adapter must report a dedicated GPU\n";
+        ++failed;
+    }
+    check_label(tmp::SelectGpuPrefix(igpu, igpu_only, false), L"GPU:", "Integrated-only device must show GPU:");
+    check_label(tmp::SelectGpuPrefix(igpu, multi_igpu, false), L"GPU:", "Multi-iGPU device without dGPU must show GPU:");
+    check_label(tmp::SelectGpuPrefix(igpu, unknown_only, false), L"GPU:", "Unknown GPU type must show GPU:");
+    check_label(tmp::SelectGpuPrefix(L"", igpu_only, false), L"GPU:", "Empty engine without dGPU must show GPU:");
+    check_label(tmp::SelectGpuPrefix(igpu, hybrid, true), L"iGPU:", "Hybrid active iGPU must show iGPU:");
+    check_label(tmp::SelectGpuPrefix(dgpu, hybrid, true), L"dGPU:", "Hybrid active dGPU must show dGPU:");
+    check_label(tmp::SelectGpuPrefix(L"", hybrid, true), L"GPU:", "Hybrid with no active engine must show GPU:");
+    check_label(tmp::SelectGpuPrefix(dgpu, dgpu_only, true), L"dGPU:", "Dedicated-only device must show dGPU:");
     return failed ? 1 : 0;
 }

@@ -759,8 +759,9 @@ void App::OnTimer() {
             if (!m_ram_alert_sent) m_tray->ShowNotification(L"High memory usage", std::format(L"RAM usage is {:.0f}%", data.ram_usage_percent));
             m_ram_alert_sent = true;
         } else m_ram_alert_sent = false;
-        if (data.cpu_temp_celsius >= m_settings->temp_alert_threshold) {
-            if (!m_temp_alert_sent) m_tray->ShowNotification(L"High CPU temperature", std::format(L"CPU temperature is {:.0f}°C", data.cpu_temp_celsius));
+        const double cpu_temp = EffectiveTemperature(data.cpu_temp_celsius, data.cpu_temperature_summary);
+        if (cpu_temp >= m_settings->temp_alert_threshold) {
+            if (!m_temp_alert_sent) m_tray->ShowNotification(L"High CPU temperature", std::format(L"CPU temperature is {:.0f}°C", cpu_temp));
             m_temp_alert_sent = true;
         } else m_temp_alert_sent = false;
     }
@@ -805,7 +806,9 @@ void App::UpdateTaskbarTooltip(const TelemetryData& data) {
     const auto date = UsageHistory::LocalDate();
     auto tip = UsageTooltip(GetUsageSnapshot(), m_usage.Day(date), Utf8ToWide(date));
     const auto append_temperature = [&](const wchar_t* device, double raw, const TemperatureSummary& summary) {
-        tip += std::format(L"\n\n{} now {}   |   30s peak {}", device, FormatTemperature(raw),
+        const double effective = EffectiveTemperature(raw, summary);
+        const double display = effective >= 0.0 ? std::round(effective) : effective;
+        tip += std::format(L"\n\n{} now {}   |   30s peak {}", device, FormatTemperature(display),
                            FormatTemperature(summary.peak_celsius));
         if (!summary.sensor.empty()) tip += L"\n" + summary.sensor;
     };

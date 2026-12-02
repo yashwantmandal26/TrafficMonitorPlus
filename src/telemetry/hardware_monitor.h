@@ -1,6 +1,7 @@
 // TrafficMonitorPlus - Hardware Sensor Monitor (CPU/GPU Temp & Load)
 #pragma once
 #include "pch.h"
+#include "telemetry/gpu_usage.h"
 #include "telemetry/temperature_history.h"
 #include <pdh.h>
 #include <pdhmsg.h>
@@ -92,9 +93,10 @@ private:
     std::wstring m_gpu_temperature_source=L"Unavailable";
     std::wstring m_gpu_temperature_id;
     std::wstring m_active_gpu_engine;
-    std::map<std::wstring, std::wstring> m_gpu_labels;
+    std::map<std::wstring, GpuAdapterType> m_gpu_types;
     std::map<std::wstring,unsigned> m_gpu_vendors;
     size_t m_hardware_gpu_count=0,m_nvidia_gpu_count=0;
+    bool m_has_dedicated_gpu = false;
 
     std::shared_ptr<OpenHardwareMonitorApi::IOpenHardwareMonitor> m_ohm;
 

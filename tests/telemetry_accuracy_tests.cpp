@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "types.h"
 #include "telemetry/measurement_validation.h"
 #include "telemetry/usage_accounting.h"
 #include "telemetry/gpu_usage.h"
@@ -37,25 +38,34 @@ int main(){
     using namespace std::chrono_literals;
     const auto start = TemperatureHistory::Clock::time_point{};
     TemperatureHistory cpu_temperatures;
-    cpu_temperatures.Record(start, 40, L"CPU Package");
+    const auto initial = cpu_temperatures.Record(start, 40, L"CPU Package");
+    check(initial.average_celsius==40 && initial.peak_celsius==40,
+          "initial valid sample starts at the measured temperature");
     cpu_temperatures.Record(start + 1s, 40, L"CPU Package");
     const auto spike = cpu_temperatures.Record(start + 2s, 90, L"CPU Package");
-    check(std::lround(spike.average_celsius)==57 && spike.peak_celsius==90 && spike.sensor==L"CPU Package",
-          "rolling average damps one spike and the raw peak stays visible");
-    cpu_temperatures.Record(start + 3s, 90, L"CPU Package");
-    const auto sustained = cpu_temperatures.Record(start + 4s, 90, L"CPU Package");
-    check(sustained.average_celsius==90 && sustained.peak_celsius==90,
-          "sustained heating catches up as the older samples expire");
-    const auto changed = cpu_temperatures.Record(start + 5s, 48, L"Core Average");
+    check(spike.average_celsius > 40.0 && spike.average_celsius < 50.0 && spike.peak_celsius==90 && spike.sensor==L"CPU Package",
+          "exponential smoothing strongly damps a single spike while keeping the raw peak");
+    cpu_temperatures.Record(start + 3s, 40, L"CPU Package");
+    const auto second_spike = cpu_temperatures.Record(start + 4s, 85, L"CPU Package");
+    check(second_spike.average_celsius < 55.0 && second_spike.peak_celsius==90,
+          "repeated transient spikes stay smoothed instead of jumping wildly");
+    TemperatureSummary sustained{};
+    for (int sec = 5; sec <= 35; ++sec) {
+        sustained = cpu_temperatures.Record(start + std::chrono::seconds(sec), 90, L"CPU Package");
+    }
+    check(sustained.average_celsius >= 88.0 && sustained.average_celsius <= 90.0 && sustained.peak_celsius==90,
+          "sustained heating converges smoothly toward the true temperature");
+    const auto changed = cpu_temperatures.Record(start + 36s, 48, L"Core Average");
     check(changed.average_celsius==48 && changed.peak_celsius==48,
           "a different CPU sensor starts fresh");
-    const auto trace = cpu_temperatures.DescribeRecentSamples(start + 5s);
+    const auto trace = cpu_temperatures.DescribeRecentSamples(start + 36s);
     check(trace.find(L"90.0 C (CPU Package)")!=std::wstring::npos && trace.find(L"48.0 C (Core Average)")!=std::wstring::npos,
           "diagnostics retain raw measurements across a sensor change");
-    const auto unavailable = cpu_temperatures.Record(start + 6s, NAN, L"Core Average");
+    const auto unavailable = cpu_temperatures.Record(start + 37s, NAN, L"Core Average");
     check(unavailable.average_celsius<0 && unavailable.peak_celsius<0 && unavailable.sensor.empty(),
           "missing readings never reuse a previous temperature");
-    check(cpu_temperatures.Record(start + 7s, 36, L"Core Average").peak_celsius==36,
+    const auto returning = cpu_temperatures.Record(start + 38s, 36, L"Core Average");
+    check(returning.average_celsius==36 && returning.peak_celsius==36,
           "returning sensor starts fresh after missing data");
     TemperatureHistory gpu_temperatures;
     gpu_temperatures.Record(start, 95, L"GPU core", L"adapter A");
@@ -99,6 +109,8 @@ int main(){
     network.PollWithTable(&table,time+std::chrono::seconds(2));
     check(network.GetDownloadBytesPerSec()<0&&network.GetUploadBytesPerSec()<0,"reset counters are not confirmed zero traffic");
     check(FormatPercent(NAN)==L"--"&&FormatTemperature(INFINITY)==L"--"&&FormatWattage(unknown)==L"--","non-finite readings never become numeric display values");
+    check(std::wstring(GetDefaultLabel(DisplayItem::GpuUsage)) == L"GPU:" && TelemetryData{}.gpu_prefix == L"GPU:",
+          "default GPU label is GPU: when no dedicated GPU is detected");
     MemoryMonitor live;live.Poll();MEMORYSTATUSEX os{sizeof(os)};
     if(GlobalMemoryStatusEx(&os))check(live.GetTotalBytes()==os.ullTotalPhys&&live.GetUsagePercent()>=0&&live.GetUsagePercent()<=100,"live RAM matches native Windows total");
     std::cout<<(failures?"Accuracy checks failed\n":"All telemetry accuracy checks passed\n");

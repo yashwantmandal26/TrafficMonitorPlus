@@ -9,6 +9,15 @@ namespace tmp {
 
 static constexpr const wchar_t* kFlyoutClassName = L"TrafficMonitorPlusFlyout";
 static constexpr UINT kStorageReady = WM_APP + 72;
+static constexpr int kOverviewTop = 198;
+static constexpr int kProcessesTop = 236;
+static constexpr int kStorageTop = 222;
+static constexpr int kViewportBottom = 550;
+static constexpr int kContentRight = 452;
+static constexpr int kProcessRowStep = 46;
+static constexpr int kDriveRowStep = 76;
+static constexpr int kNetworkBottom = 548;
+static constexpr int kSystemGroupHeight = 154;
 
 static bool MatchesNetworkProcess(HANDLE process, const std::wstring& path, uint64_t created) {
     wchar_t actual[32768]{};DWORD size=_countof(actual);
@@ -412,12 +421,14 @@ LRESULT CALLBACK FlyoutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
         case WM_LBUTTONDOWN: {
             const float scale=self->CanvasScale();
             const float x=GET_X_LPARAM(lp)/scale,y=GET_Y_LPARAM(lp)/scale;
-            if(!self->m_confirm_active && x>=458 && x<=474 && y>=(self->m_page==0?198:160) && y<=546 && self->MaxScroll()>0){
-                const float height=self->m_page==0?348.0f:386.0f;
-                const float thumb=(std::max)(32.0f,height*height/self->ContentExtent());
-                const float top=(self->m_page==0?198:160)+(height-thumb)*self->m_scroll/self->MaxScroll();
-                self->m_scroll_grab=y>=top&&y<=top+thumb?y-top:thumb/2;
-                self->m_scroll_dragging=true;SetCapture(hwnd);self->DragScrollbar(y);return 0;
+            if (!self->m_confirm_active && self->MaxScroll() > 0 &&
+                x >= kContentRight && x < self->m_width && y >= self->ViewportTop() && y < kViewportBottom) {
+                const auto thumb = self->ScrollThumb();
+                self->m_scroll_grab = y >= thumb.top && y <= thumb.bottom ? y - thumb.top : (thumb.bottom - thumb.top) / 2;
+                self->m_scroll_dragging = true;
+                SetCapture(hwnd);
+                self->DragScrollbar(y);
+                return 0;
             }
             break;
         }
@@ -601,282 +612,420 @@ void FlyoutWindow::OnLButtonUp(int x, int y) {
     ActivateControl(ControlAt(x / scale, y / scale));
 }
 
-int FlyoutWindow::ContentExtent() const {
-    if(m_page==1)return 68+(std::max)(1,int(m_top_processes.size()))*48;
-    if(m_page==2)return 52+(std::max)(1,int(m_cached_drives.size()))*76;
-    return m_quick_filter==0?674:332;
+int FlyoutWindow::ViewportTop() const {
+    if (m_page == 1) return kProcessesTop;
+    if (m_page == 2) return kStorageTop;
+    return kOverviewTop;
 }
-int FlyoutWindow::MaxScroll() const {return (std::max)(0,ContentExtent()-(m_page==0?348:386));}
+
+int FlyoutWindow::ContentExtent() const {
+    if (m_page == 1) return (std::max)(1, int(m_top_processes.size())) * kProcessRowStep;
+    if (m_page == 2) return (std::max)(1, int(m_cached_drives.size())) * kDriveRowStep;
+    if (m_quick_filter == 1) return kNetworkBottom - kOverviewTop;
+    if (m_quick_filter == 2) return 6 + 2 * kSystemGroupHeight;
+    return kNetworkBottom + 12 - kOverviewTop + 2 * kSystemGroupHeight;
+}
+
+int FlyoutWindow::MaxScroll() const {
+    return (std::max)(0, ContentExtent() - (kViewportBottom - ViewportTop()));
+}
+
+D2D1_RECT_F FlyoutWindow::ScrollThumb() const {
+    const float height = float(kViewportBottom - ViewportTop());
+    const float size = std::clamp(height * height / ContentExtent(), 32.0f, height);
+    const float top = ViewportTop() + (height - size) * m_scroll / (std::max)(1, MaxScroll());
+    return D2D1::RectF(463, top, 468, top + size);
+}
 void FlyoutWindow::NormalizePage() {m_scroll=std::clamp(m_scroll,0,MaxScroll());}
+
 void FlyoutWindow::DragScrollbar(float y) {
-    const float height=m_page==0?348.0f:386.0f;
-    const float thumb=(std::max)(32.0f,height*height/ContentExtent());
-    m_scroll=int(std::clamp((y-(m_page==0?198:160)-m_scroll_grab)/(height-thumb),0.0f,1.0f)*MaxScroll());
-    m_hover=m_focus=-1;InvalidateRect(m_hwnd,nullptr,FALSE);
+    const int maxScroll = MaxScroll();
+    if (maxScroll <= 0) return;
+    const auto thumb = ScrollThumb();
+    const float travel = kViewportBottom - ViewportTop() - (thumb.bottom - thumb.top);
+    m_scroll = int(std::clamp((y - ViewportTop() - m_scroll_grab) / travel, 0.0f, 1.0f) * maxScroll);
+    m_hover = m_focus = -1;
+    InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 void FlyoutWindow::Render() {
     if (!m_renderer) return;
-    RECT r{}; GetClientRect(m_hwnd, &r);
-    if (r.right <= 0 || r.bottom <= 0) return;
-    m_renderer->Resize(r.right, r.bottom);
-    auto c = [](unsigned rgb, float a = 1.0f) { return D2D1::ColorF(rgb, a); };
-    const auto ink=c(0xF1F3F4), muted=c(0xADB9BC), mint=c(0x92E8C0), cyan=c(0x81CBEB), amber=c(0xF3C27A), coral=c(0xEF8D8D);
-    if (!m_renderer->BeginDraw(c(0x101718))) return;
-    auto* target=m_renderer->GetTarget(); if (!target) return;
-    float dx=96,dy=96; target->GetDpi(&dx,&dy);
-    target->SetTransform(D2D1::Matrix3x2F::Scale(CanvasScale()/(dx/96),CanvasScale()/(dy/96)));
-    m_controls.clear(); m_kill_actions.clear();
-    auto text = [&](std::wstring value,float x,float y,float width,float size,D2D1_COLOR_F color,bool bold=false) {
-        m_renderer->SetFont(L"Segoe UI",size,bold);
-        if (m_renderer->MeasureText(value).width>width) {
-            while (!value.empty() && m_renderer->MeasureText(value+L"\u2026").width>width) value.pop_back();
-            value+=L"\u2026";
-        }
-        m_renderer->DrawText(value,D2D1::RectF(x,y,x+width,y+size*1.55f+2),color);
-    };
-    auto right = [&](const std::wstring& value,float x,float y,float width,float size,D2D1_COLOR_F color,bool bold=false) {
-        m_renderer->SetFont(L"Segoe UI",size,bold);
-        const float w=(std::min)(width,m_renderer->MeasureText(value).width);
-        text(value,x-w,y,w+1,size,color,bold);
-    };
-    auto surface = [&](D2D1_RECT_F rect,unsigned color=0x1C282B) { m_renderer->FillRoundedRect(rect,7,c(color)); };
-    bool body=false;
-    auto reg = [&](D2D1_RECT_F rect,int id) {
-        const auto drawRect=rect;
-        if(body){
-            rect.left=18+(rect.left-18)*.965f;rect.right=18+(rect.right-18)*.965f;
-            rect.top-=m_scroll;rect.bottom-=m_scroll;
-            rect.top=(std::max)(m_page==0?198.0f:160.0f,rect.top);rect.bottom=(std::min)(546.0f,rect.bottom);
-            if(rect.bottom<=rect.top)return;
-        }
-        if (m_focus==static_cast<int>(m_controls.size())) m_renderer->DrawRoundedRect(drawRect,6,mint,1.5f);
-        m_controls.push_back({rect,id});
-    };
-    auto button = [&](D2D1_RECT_F rect,int id,const std::wstring& label,bool selected=false,bool enabled=true) {
-        surface(rect,selected?0xCEECD9:(m_hover==id?0x34474A:0x243235));
-        m_renderer->SetFont(L"Segoe UI",13,true);
-        auto shown=label;
-        const float available=rect.right-rect.left-12;
-        if(m_renderer->MeasureText(shown).width>available){
-            while(!shown.empty()&&m_renderer->MeasureText(shown+L"\u2026").width>available)shown.pop_back();
-            shown+=L"\u2026";
-        }
-        const float w=m_renderer->MeasureText(shown).width;
-        text(shown,rect.left+(rect.right-rect.left-w)/2,rect.top+(rect.bottom-rect.top-21)/2,w+2,13,
-            !enabled?c(0x748689):(selected?c(0x142D23):ink),true);
-        if(enabled) reg(rect,id);
-    };
-    auto meter = [&](float x,float y,float width,double percent,D2D1_COLOR_F color) {
-        m_renderer->FillRoundedRect(D2D1::RectF(x,y,x+width,y+3),1.5f,c(0x354649));
-        const float fill=width*float(std::clamp(std::isfinite(percent)?percent:0.0,0.0,100.0))/100;
-        if(fill>0) m_renderer->FillRoundedRect(D2D1::RectF(x,y,x+fill,y+3),1.5f,color);
-    };
-    m_renderer->DrawRoundedRect(D2D1::RectF(.5f,.5f,479.5f,float(m_height)-.5f),14,c(0x42585B),1);
-    text(L"Quick Panel",18,12,270,26,ink,true);
-    button(D2D1::RectF(352,15,416,47),7,m_pinned?L"Pinned":L"Pin",m_pinned);
-    button(D2D1::RectF(424,15,462,47),3,L"\u00D7");
-    const auto minutes=GetTickCount64()/60000;
-    const auto ip=m_cached_ip.empty()||m_cached_ip==L"0.0.0.0"?L"IP unavailable":m_cached_ip;
-    text(std::format(L"Uptime {}h {}m  \u00B7  {}",minutes/60,minutes%60,ip),20,48,350,11.5f,muted);
-    const bool stale=m_has_data && (m_latest_data.timestamp.time_since_epoch().count()==0 ||
-        std::chrono::steady_clock::now()-m_latest_data.timestamp>std::chrono::seconds(10));
-    right(stale?L"STALE":m_has_data?L"LIVE":L"WAIT",460,49,70,11,stale?amber:mint,true);
-    const auto& d=m_latest_data;
-    surface(D2D1::RectF(18,74,462,110));
-    text(L"\u2193 "+FormatSpeed(d.download_bytes_per_sec),27,82,104,13,mint,true);
-    text(L"\u2191 "+FormatSpeed(d.upload_bytes_per_sec),140,82,104,13,cyan,true);
-    text(L"CPU "+FormatPercent(d.cpu_usage_percent),254,82,98,13,ink,true);
-    text(L"RAM "+FormatPercent(d.ram_usage_percent),362,82,95,13,ink,true);
-    const wchar_t* tabs[]={L"Overview",L"Processes",L"Storage"};
-    for(int i=0;i<3;++i) button(D2D1::RectF(18+i*150.0f,118,162+i*150.0f,150),4+i,tabs[i],m_page==i);
-    auto killButton = [&](float y,const KillTarget& kt) {
-        if(!kt.pid || kt.pid==GetCurrentProcessId()) return;
-        const int id=200+static_cast<int>(m_kill_actions.size());
-        button(D2D1::RectF(428,y+2,458,y+28),id,L"\u00D7");
-        m_kill_actions.push_back({id,kt});
-    };
-    auto hogRow = [&](float y,const std::wstring& name,const std::wstring& tag,const std::wstring& metric,D2D1_COLOR_F color,const KillTarget& kt,bool details=false,double percent=0.0) {
-        surface(D2D1::RectF(18,y,462,y+(details?40:28)),0x1B2528);
-        text(tag,25,y+5,32,10,color,true);
-        text(name,62,y+3,238,13,ink,true);
-        right(metric,kt.pid?420.0f:452.0f,y+4,112,12.5f,color,true);
-        killButton(y,kt);
-        if(details){text(std::format(L"PID {}",kt.pid),62,y+21,185,10.5f,muted);meter(258,y+32,160,percent,color);}
-    };
+    RECT client{};
+    GetClientRect(m_hwnd, &client);
+    if (client.right <= 0 || client.bottom <= 0) return;
+    m_renderer->Resize(client.right, client.bottom);
+
+    const auto ink = D2D1::ColorF(0xF1F5FC);
+    const auto muted = D2D1::ColorF(0xABB8CD);
+    const auto blue = D2D1::ColorF(0xA6C2FF);
+    const auto mint = D2D1::ColorF(0x86DFC5);
+    const auto amber = D2D1::ColorF(0xF3C27A);
+    const auto coral = D2D1::ColorF(0xFFB4B4);
+    const auto line = D2D1::ColorF(0x2A3649);
+
+    if (!m_renderer->BeginDraw(D2D1::ColorF(0x111826))) return;
+    auto* target = m_renderer->GetTarget();
+    if (!target) return;
+    float dx = 96, dy = 96;
+    target->GetDpi(&dx, &dy);
+    const float scale = CanvasScale();
+    const auto base = D2D1::Matrix3x2F::Scale(scale / (dx / 96), scale / (dy / 96));
+    target->SetTransform(base);
     NormalizePage();
-    float y=158;
-    if(m_page==0){
-        button(D2D1::RectF(18,158,158,190),20,L"All activity",m_quick_filter==0);
-        button(D2D1::RectF(166,158,306,190),21,L"Network",m_quick_filter==1);
-        button(D2D1::RectF(314,158,462,190),22,L"CPU & RAM",m_quick_filter==2);
+    const float viewportTop = float(ViewportTop());
+    m_controls.clear();
+    m_kill_actions.clear();
+
+    auto fit = [&](std::wstring value, float width) {
+        if (m_renderer->MeasureText(value).width <= width) return value;
+        while (!value.empty() && m_renderer->MeasureText(value + L"\u2026").width > width) value.pop_back();
+        return value + L"\u2026";
+    };
+    auto text = [&](const std::wstring& value, float x, float y, float width, float size, D2D1_COLOR_F color, bool bold = false) {
+        m_renderer->SetFont(L"Segoe UI", size, bold);
+        m_renderer->DrawText(fit(value, width), D2D1::RectF(x, y, x + width + 1, y + size * 1.55f + 2), color);
+    };
+    auto right = [&](const std::wstring& value, float x, float y, float width, float size, D2D1_COLOR_F color, bool bold = false) {
+        m_renderer->SetFont(L"Segoe UI", size, bold);
+        const auto shown = fit(value, width);
+        const float w = m_renderer->MeasureText(shown).width;
+        m_renderer->DrawText(shown, D2D1::RectF(x - w, y, x + 1, y + size * 1.55f + 2), color);
+    };
+    auto surface = [&](D2D1_RECT_F rect, unsigned color = 0x1B2637, float radius = 9) {
+        m_renderer->FillRoundedRect(rect, radius, D2D1::ColorF(color));
+    };
+    auto rule = [&](float x1, float x2, float y) {
+        m_renderer->DrawLine(D2D1::Point2F(x1, y), D2D1::Point2F(x2, y), line, 1);
+    };
+    bool body = false;
+    auto reg = [&](D2D1_RECT_F rect, int id) {
+        const auto drawRect = rect;
+        if (body) {
+            rect.right = (std::min)(float(kContentRight), rect.right);
+            rect.top = (std::max)(viewportTop, rect.top - m_scroll);
+            rect.bottom = (std::min)(float(kViewportBottom), rect.bottom - m_scroll);
+            if (rect.bottom <= rect.top) return;
+        }
+        if (m_focus == static_cast<int>(m_controls.size())) {
+            m_renderer->DrawRoundedRect(D2D1::RectF(drawRect.left + 1, drawRect.top + 1, drawRect.right - 1, drawRect.bottom - 1), 6, blue, 1.5f);
+        }
+        m_controls.push_back({rect, id});
+    };
+    enum class ButtonStyle { Quiet, Filled, Tab, Destructive };
+    auto button = [&](D2D1_RECT_F rect, int id, const std::wstring& label, ButtonStyle style = ButtonStyle::Quiet,
+                      bool selected = false, bool enabled = true, float size = 12.0f) {
+        const bool hover = enabled && m_hover == id;
+        if (hover || selected || style == ButtonStyle::Filled || style == ButtonStyle::Destructive) {
+            unsigned fill = hover ? 0x2A3950 : 0x1B2637;
+            if (selected) fill = hover ? 0x344C75 : 0x283B5B;
+            if (style == ButtonStyle::Destructive) fill = hover ? 0x633B48 : 0x462B37;
+            surface(rect, fill, 7);
+        }
+        if (style == ButtonStyle::Tab && selected) {
+            const float center = (rect.left + rect.right) / 2;
+            surface(D2D1::RectF(center - 12, rect.bottom - 3, center + 12, rect.bottom - 1), 0xA6C2FF, 1);
+        }
+        m_renderer->SetFont(L"Segoe UI", size, true);
+        const auto shown = fit(label, rect.right - rect.left - 10);
+        const float width = m_renderer->MeasureText(shown).width;
+        const float x = (rect.left + rect.right - width) / 2;
+        const float y = (rect.top + rect.bottom - size * 1.55f) / 2;
+        const auto color = !enabled ? muted : style == ButtonStyle::Destructive ? coral : selected ? blue : ink;
+        m_renderer->DrawText(shown, D2D1::RectF(x, y, x + width + 1, y + size * 1.55f + 2), color);
+        if (enabled) reg(rect, id);
+    };
+    auto meter = [&](float x, float y, float width, double percent, D2D1_COLOR_F color) {
+        surface(D2D1::RectF(x, y, x + width, y + 4), 0x324159, 2);
+        const float fill = width * float(std::clamp(std::isfinite(percent) ? percent : 0.0, 0.0, 100.0)) / 100;
+        if (fill > 0) m_renderer->FillRoundedRect(D2D1::RectF(x, y, x + fill, y + 4), 2, color);
+    };
+    auto endProcess = [&](float y, const KillTarget& process) {
+        if (!process.pid || process.pid == GetCurrentProcessId()) return;
+        const int id = 200 + static_cast<int>(m_kill_actions.size());
+        button(D2D1::RectF(402, y, 446, y + 30), id, L"Close", ButtonStyle::Quiet, false, true, 11);
+        m_kill_actions.push_back({id, process});
+    };
+
+    m_renderer->DrawRoundedRect(D2D1::RectF(.5f, .5f, float(m_width) - .5f, float(m_height) - .5f), 13, line, 1);
+    text(L"Quick Panel", 18, 13, 270, 25, ink, true);
+    button(D2D1::RectF(352, 14, 416, 46), 7, m_pinned ? L"Pinned" : L"Pin", ButtonStyle::Quiet, m_pinned);
+    button(D2D1::RectF(424, 14, 462, 46), 3, L"\u00D7", ButtonStyle::Quiet, false, true, 17);
+    const auto minutes = GetTickCount64() / 60000;
+    const auto ip = m_cached_ip.empty() || m_cached_ip == L"0.0.0.0" ? L"IP unavailable" : m_cached_ip;
+    text(std::format(L"{}  \u00B7  Uptime {}h {}m", ip, minutes / 60, minutes % 60), 19, 46, 302, 11.5f, muted);
+    const auto now = std::chrono::steady_clock::now();
+    const bool stale = m_has_data && (m_latest_data.timestamp.time_since_epoch().count() == 0 ||
+        now - m_latest_data.timestamp > std::chrono::seconds(10));
+    right(stale ? L"Delayed" : m_has_data ? L"\u25CF  Live" : L"Waiting for data", 461, 46, 110, 11.5f,
+          stale ? amber : m_has_data ? mint : muted, true);
+
+    const auto& d = m_latest_data;
+    surface(D2D1::RectF(18, 71, 462, 123));
+    const wchar_t* metricLabels[] = {L"Download", L"Upload", L"CPU", L"Memory"};
+    const std::wstring metricValues[] = {FormatSpeed(d.download_bytes_per_sec), FormatSpeed(d.upload_bytes_per_sec),
+                                         FormatPercent(d.cpu_usage_percent), FormatPercent(d.ram_usage_percent)};
+    const D2D1_COLOR_F metricColors[] = {blue, mint, ink, ink};
+    for (int i = 0; i < 4; ++i) {
+        const float left = 18 + i * 111.0f;
+        if (i > 0) m_renderer->DrawLine(D2D1::Point2F(left, 83), D2D1::Point2F(left, 111), line, 1);
+        text(metricLabels[i], left + 11, 76, 92, 11, muted);
+        text(m_has_data ? metricValues[i] : L"\u2014", left + 11, 93, 92, 16, metricColors[i], true);
     }
-    // One clipped content viewport, independently scrollable below the navigation.
-    const float viewportTop=m_page==0?198.0f:160.0f;
-    target->PushAxisAlignedClip(D2D1::RectF(18,viewportTop,450,546),D2D1_ANTIALIAS_MODE_ALIASED);
-    const auto base= D2D1::Matrix3x2F::Scale(CanvasScale()/(dx/96),CanvasScale()/(dy/96));
-    target->SetTransform(D2D1::Matrix3x2F::Scale(.965f,1,D2D1::Point2F(18,0))*D2D1::Matrix3x2F::Translation(0,float(-m_scroll))*base);
-    body=true;
-    if(m_page==0){
-        if(m_quick_filter!=2){
-            const auto& live=m_live_network;
-            const bool fresh=live.state==LiveNetworkState::Live && live.sampled_at.time_since_epoch().count()!=0 &&
-                std::chrono::steady_clock::now()-live.sampled_at<std::chrono::seconds(5);
-            text(live.message,20,196,350,12,live.state==LiveNetworkState::Live?mint:amber,true);
-            text(live.lost_events?L"Some traffic events were lost; totals are partial.":L"Per-app speed (B/s) \u00B7 updated every second",20,215,350,11.5f,live.lost_events?amber:muted);
-            button(D2D1::RectF(378,195,462,225),15,L"Refresh");
-            for(int kind=0;kind<2;++kind) {
-                const float left=kind?244.0f:18.0f, edge=left+218;
-                const auto accent=kind?cyan:mint;
-                surface(D2D1::RectF(left,232,edge,396),0x172326);
-                text(kind?L"Downloading now":L"Uploading now",left+8,239,202,11.5f,accent,true);
-                auto entries=live.entries;
-                auto rate=[&](const LiveNetworkEntry& e){return kind?e.download_bps:e.upload_bps;};
-                std::sort(entries.begin(),entries.end(),[&](const auto& a,const auto& b){if(rate(a)!=rate(b))return rate(a)>rate(b);return a.id<b.id;});
-                int count=0;
-                if(fresh)for(const auto& entry:entries){
-                    if(count==3||rate(entry)<=0)break;
-                    const float row=262+count*44.0f;
-                    surface(D2D1::RectF(left+5,row,edge-5,row+40),0x213135);
-                    text(entry.name,left+11,row+2,156,13,ink,true);
-                    text(FormatSpeed(rate(entry)),left+11,row+21,156,13,accent,true);
-                    const int closeId=200+int(m_kill_actions.size());
-                    const bool identified=!entry.processes.empty()&&fs::path(entry.id).is_absolute();
-                    button(D2D1::RectF(edge-37,row+6,edge-9,row+34),closeId,L"\u00D7",false,identified);
-                    m_kill_actions.push_back({closeId,{entry.name,entry.name,0,false,L"",0,entry.id}});
-                    ++count;
-                }
-                if(!count){
-                    text(live.state==LiveNetworkState::Live?(kind?L"No active downloads":L"No active uploads"):L"Live capture unavailable",left+10,272,198,13,muted,true);
-                    text(L"Adapter history \u00B7 last 60s",left+10,304,198,11,muted);
-                    const auto& graph=kind?m_net_sparkline:m_upload_sparkline;
-                    graph.Render(m_renderer.get(),D2D1::RectF(left+10,328,edge-10,384),accent,c(kind?0x81CBEB:0x92E8C0,.10f));
-                }
-            }
-            const auto& report=m_cached_net_usage;
-            const bool native=report.ready&&report.status!=ReportStatus::Failed&&!report.attribution_failed&&report.total_download+report.total_upload>0&&!report.items.empty();
-            text(native?L"Data used today \u00B7 Windows records":L"Data used today \u00B7 tracked since "+(live.coverage_start.empty()?L"START":live.coverage_start),20,406,440,12,amber,true);
-            struct DailyRow {std::wstring name;uint64_t bytes;std::wstring tag;};
-            std::vector<DailyRow> daily;
-            if(native){for(const auto& e:report.items)daily.push_back({e.display_name,e.Combined(),e.id==L"__OS_UNATTRIBUTED__"||e.id==L"__ATTR_FAILED__"?L"N/A":e.category==AppUsageCategory::Service?L"SVC":L"APP"});}
-            else {for(const auto& e:live.entries)daily.push_back({e.name,e.today_download+e.today_upload,e.name==L"System"?L"SYS":e.id.starts_with(L"pid:")?L"PID":_wcsicmp(e.name.c_str(),L"svchost.exe")==0?L"HOST":L"APP"});}
-            std::sort(daily.begin(),daily.end(),[](const auto& a,const auto& b){if(a.bytes!=b.bytes)return a.bytes>b.bytes;return a.name<b.name;});
-            int count=0;for(const auto& e:daily){if(count==3||!e.bytes)break;hogRow(432+count*30.0f,e.name,e.tag,FormatMemory(e.bytes),amber,{});++count;}
-            if(!count){
-                surface(D2D1::RectF(18,432,462,522),0x172326);
-                text(L"Daily app totals appear as traffic is captured.",28,442,424,13,muted);
-                text(L"Adapter since app start: \u2193 "+FormatMemory(d.total_session_download)+L"  \u2191 "+FormatMemory(d.total_session_upload),28,470,424,13,ink,true);
-                text(L"Traffic before tracking started is not included.",28,498,424,11.5f,muted);
-            }
 
+    const wchar_t* tabs[] = {L"Overview", L"Processes", L"Storage"};
+    for (int i = 0; i < 3; ++i) {
+        const float x = 18 + i * 150.0f;
+        button(D2D1::RectF(x, 132, x + 144, 166), 4 + i, tabs[i], ButtonStyle::Tab, m_page == i, true, 13);
+    }
+    if (m_page == 0) {
+        const wchar_t* filters[] = {L"All activity", L"Network", L"CPU & RAM"};
+        for (int i = 0; i < 3; ++i) {
+            const float x = 18 + i * 100.0f;
+            button(D2D1::RectF(x, 172, x + 96, 197), 20 + i, filters[i], ButtonStyle::Quiet, m_quick_filter == i, true, 11.5f);
         }
-        if(m_quick_filter!=1){
-            const float systemTop=m_quick_filter==0?548.0f:206.0f;
-            y=systemTop;
-            for(int kind=0;kind<2;++kind) {
-                auto processes=m_top_processes;
-                std::sort(processes.begin(),processes.end(),[&](const auto& a,const auto& b){
-                    if(kind==1&&a.memory_bytes!=b.memory_bytes) return a.memory_bytes>b.memory_bytes;
-                    if(a.cpu_percent!=b.cpu_percent) return a.cpu_percent>b.cpu_percent;
-                    if(a.memory_bytes!=b.memory_bytes) return a.memory_bytes>b.memory_bytes;
-                    return a.pid<b.pid;
-                });
-                text(kind?L"Most memory used":L"Highest CPU usage",20,y,420,12,kind?cyan:mint,true);y+=24;
-                for(size_t i=0;i<(std::min)(size_t{3},processes.size());++i) {
-                    const auto& p=processes[i];
-                    hogRow(y,p.name,kind?L"RAM":L"CPU",kind?FormatMemory(p.memory_bytes):FormatPercent(p.cpu_percent),kind?cyan:mint,{p.name,p.name,p.pid,false,L""},true,kind?(d.ram_total_bytes?100.0*p.memory_bytes/d.ram_total_bytes:0):p.cpu_percent);
-                    y+=46;
-                }
-                if(processes.empty()) {surface(D2D1::RectF(18,y,462,y+132));text(L"Waiting for a process snapshot\u2026",24,y+20,430,13,muted);}
-                y=systemTop+(kind?324.0f:162.0f);
-            }
-
-        }
-    } else if(m_page==1){
-        button(D2D1::RectF(18,160,154,192),9,L"Highest CPU",!m_sort_memory);
-        button(D2D1::RectF(162,160,320,192),10,L"Most memory",m_sort_memory);
-        right(std::format(L"{} apps",m_top_processes.size()),462,168,130,12,muted);
-        text(L"APPLICATION / PID",24,202,240,11,muted,true);
-        right(L"CPU",337,202,64,11,muted,true);right(L"MEMORY",420,202,80,11,muted,true);
-        auto processes=m_top_processes;
-        std::sort(processes.begin(),processes.end(),[&](const auto& a,const auto& b){
-            if(m_sort_memory&&a.memory_bytes!=b.memory_bytes)return a.memory_bytes>b.memory_bytes;
-            if(a.cpu_percent!=b.cpu_percent)return a.cpu_percent>b.cpu_percent;
-            if(a.memory_bytes!=b.memory_bytes)return a.memory_bytes>b.memory_bytes;
-            return a.pid<b.pid;
-        });
-        y=224;
-        for(const auto& p:processes){
-            surface(D2D1::RectF(18,y,462,y+44));
-            text(p.name,24,y+2,240,13,ink,true);text(std::format(L"PID {}",p.pid),24,y+23,240,10.5f,muted);
-            right(FormatPercent(p.cpu_percent),337,y+10,64,12.5f,mint,true);
-            right(p.memory_bytes?FormatMemory(p.memory_bytes):L"\u2014",420,y+10,80,12.5f,ink);
-            killButton(y+5,{p.name,p.name,p.pid,false,L""});y+=48;
-        }
-        if(processes.empty())text(L"Waiting for running applications...",24,250,420,14,muted);
+    } else if (m_page == 1) {
+        button(D2D1::RectF(18, 175, 125, 204), 9, L"Highest CPU", ButtonStyle::Quiet, !m_sort_memory);
+        button(D2D1::RectF(131, 175, 245, 204), 10, L"Most memory", ButtonStyle::Quiet, m_sort_memory);
+        const auto count = m_top_processes.size();
+        right(std::format(L"{} {}", count, count == 1 ? L"process" : L"processes"), kContentRight, 181, 130, 11.5f, muted);
+        text(L"Process / PID", 28, 212, 190, 11, muted, true);
+        right(L"CPU", 304, 212, 64, 11, muted, true);
+        right(L"Memory", 392, 212, 80, 11, muted, true);
+        rule(18, kContentRight, 231);
     } else {
-        uint64_t free=0,total=0;for(const auto& disk:m_cached_drives){free+=disk.free;total+=disk.total;}
-        text(FormatMemory(free)+L" available",20,160,330,18,ink,true);
-        text(std::format(L"{} drives \u00B7 select a drive to open",m_cached_drives.size()),20,185,330,11.5f,muted);
-        button(D2D1::RectF(366,160,462,192),13,m_storage_refreshing?L"Reading...":L"Refresh",false,!m_storage_refreshing);
-        y=212;
-        for(const auto& disk:m_cached_drives){
-            const int id=100+disk.letter-L'A';
-            surface(D2D1::RectF(18,y,462,y+70),m_hover==id?0x2B4141:0x1C282B);
-            text(std::wstring(1,disk.letter)+L":",27,y+12,40,20,mint,true);
-            text(disk.label,76,y+3,270,14,ink,true);
-            right(disk.used_pct>=90?L"LOW SPACE":L"Open",452,y+6,100,11.5f,disk.used_pct>=90?amber:muted,true);
-            text(std::format(L"{} free of {} \u00B7 {:.0f}% used",FormatMemory(disk.free),FormatMemory(disk.total),disk.used_pct),76,y+25,376,12,muted);
-            meter(76,y+57,374,disk.used_pct,disk.used_pct>=90?amber:mint);
-            if(disk.letter>=L'A'&&disk.letter<=L'Z')reg(D2D1::RectF(18,y,462,y+70),id);
-            y+=76;
+        uint64_t free = 0;
+        for (const auto& disk : m_cached_drives) free += disk.free;
+        if (m_cached_drives.empty()) {
+            text(L"Drive storage", 18, 176, 310, 17, ink, true);
+        } else {
+            const auto count = m_cached_drives.size();
+            text(FormatMemory(free) + L" available", 18, 173, 310, 17, ink, true);
+            text(std::format(L"{} {}", count, count == 1 ? L"drive" : L"drives"), 19, 197, 310, 11.5f, muted);
         }
-        if(m_cached_drives.empty())text(m_storage_refreshing?L"Reading drives...":L"No accessible drives. Try Refresh.",24,245,420,14,muted);
+        button(D2D1::RectF(357, 177, kContentRight, 208), 13, m_storage_refreshing ? L"Reading\u2026" : L"Refresh",
+               ButtonStyle::Filled, false, !m_storage_refreshing);
     }
-    body=false;target->SetTransform(base);target->PopAxisAlignedClip();
-    const float trackTop=m_page==0?198.0f:160.0f, trackHeight=546-trackTop;
-    surface(D2D1::RectF(458,trackTop,474,546),0x1A282B);
-    const float thumb=(std::max)(32.0f,trackHeight*trackHeight/ContentExtent());
-    const float thumbHeight=(std::min)(trackHeight,thumb);
-    const float thumbTop=trackTop+(MaxScroll()?m_scroll/float(MaxScroll()):0)*(trackHeight-thumbHeight);
-    surface(D2D1::RectF(461,thumbTop,471,thumbTop+thumbHeight),MaxScroll()?0x91B6AD:0x425652);
-    // Fixed footer and fixed frame: filters, empty states and pagination never resize the panel.
-    y=552;
-    m_renderer->DrawLine(D2D1::Point2F(18,y+2),D2D1::Point2F(462,y+2),c(0x354649),1);
-    button(D2D1::RectF(18,y+10,122,y+46),0,L"Copy IP");
-    button(D2D1::RectF(130,y+10,234,y+46),1,L"Data usage");
-    button(D2D1::RectF(242,y+10,352,y+46),2,L"Task Mgr");
-    button(D2D1::RectF(360,y+10,462,y+46),8,L"Settings");
-    text(!m_notice.empty()?m_notice:m_pinned?L"Pinned \u00B7 stays open when focus moves away":L"Quick Panel \u00B7 Esc to close",20,y+54,440,11.5f,m_notice.empty()?muted:mint);
-    if(m_confirm_active){
-        // Modal hit targets replace background controls, including keyboard navigation.
-        m_controls.clear();
-        surface(D2D1::RectF(8,8,472,float(m_height)-8),0x11191C);
-        if(m_service_picker){
-            text(L"Choose a service to stop",30,120,420,22,ink,true);
-            text(m_pending_kill.display_name,30,157,420,15,mint,true);
-            text(L"This host may run several services. Select one.",30,187,420,13,muted);
-            for(int i=0;i<4;++i){const size_t index=m_service_page*4+i;if(index>=m_service_options.size())break;
-                const auto& option=m_service_options[index];
-                button(D2D1::RectF(30,224+i*44.0f,450,262+i*44.0f),60+i,option.display_name);
+
+    target->PushAxisAlignedClip(D2D1::RectF(18, viewportTop, kContentRight, kViewportBottom), D2D1_ANTIALIAS_MODE_ALIASED);
+    target->SetTransform(D2D1::Matrix3x2F::Translation(0, float(-m_scroll)) * base);
+    body = true;
+    if (m_page == 0) {
+        if (m_quick_filter != 2) {
+            const auto& live = m_live_network;
+            const bool fresh = live.state == LiveNetworkState::Live && live.sampled_at.time_since_epoch().count() != 0 &&
+                now - live.sampled_at < std::chrono::seconds(5);
+            std::wstring status = live.message;
+            if (live.state == LiveNetworkState::Stopped) status = L"Live tracking stopped";
+            if (live.state == LiveNetworkState::Live) {
+                status = !fresh ? L"Waiting for a fresh reading" : live.lost_events ? L"Some traffic was missed. Totals are partial."
+                                : L"All adapters \u00B7 Updates every second";
             }
-            const int pages=(std::max)(1,int((m_service_options.size()+3)/4));
-            button(D2D1::RectF(30,412,132,448),80,L"Previous",false,m_service_page>0);
-            text(std::format(L"{} / {}",m_service_page+1,pages),210,420,90,13,muted);
-            button(D2D1::RectF(348,412,450,448),81,L"Next",false,m_service_page+1<pages);
-            button(D2D1::RectF(248,472,450,514),51,L"Cancel",true);
-            target->SetTransform(D2D1::Matrix3x2F::Identity());m_renderer->EndDraw();return;
+            text(L"Live app traffic", 18, 203, 310, 17, ink, true);
+            text(status, 19, 226, 332, 11.5f, fresh && !live.lost_events ? muted : amber);
+            button(D2D1::RectF(366, 206, kContentRight, 238), 15, L"Refresh", ButtonStyle::Filled);
+
+            auto entries = live.entries;
+            for (int kind = 0; kind < 2; ++kind) {
+                const float left = kind == 0 ? 18.0f : 240.0f;
+                const float edge = left + 212;
+                const auto accent = kind == 0 ? mint : blue;
+                surface(D2D1::RectF(left, 249, edge, 406));
+                text(kind == 0 ? L"\u2191  Uploading now" : L"\u2193  Downloading now", left + 11, 256, 190, 12, accent, true);
+                auto rate = [kind](const LiveNetworkEntry& e) { return kind == 0 ? e.upload_bps : e.download_bps; };
+                std::sort(entries.begin(), entries.end(), [&](const auto& a, const auto& b) {
+                    if (rate(a) != rate(b)) return rate(a) > rate(b);
+                    return a.id < b.id;
+                });
+                int count = 0;
+                if (fresh) {
+                    for (const auto& entry : entries) {
+                        if (count == 3 || rate(entry) <= 0) break;
+                        const float row = 278 + count * 41.0f;
+                        rule(left + 10, edge - 10, row);
+                        const bool identified = !entry.processes.empty() && fs::path(entry.id).is_absolute();
+                        text(entry.name, left + 11, row + 3, identified ? 145.0f : 190.0f, 12.5f, ink, true);
+                        text(FormatSpeed(rate(entry)), left + 11, row + 21, 145, 12, accent);
+                        const int id = 200 + int(m_kill_actions.size());
+                        if (identified) button(D2D1::RectF(edge - 51, row + 6, edge - 7, row + 34), id,
+                                               L"Close", ButtonStyle::Quiet, false, true, 11);
+                        m_kill_actions.push_back({id, {entry.name, entry.name, 0, false, L"", 0, entry.id}});
+                        ++count;
+                    }
+                }
+                if (count == 0) {
+                    text(fresh ? (kind == 0 ? L"No active uploads" : L"No active downloads") : L"No live reading",
+                         left + 11, 284, 190, 13, ink, true);
+                    text(L"Adapter speed \u00B7 Last 60 sec", left + 11, 310, 190, 11, muted);
+                    const auto& graph = kind == 0 ? m_upload_sparkline : m_net_sparkline;
+                    auto shade = accent;
+                    shade.a = .12f;
+                    graph.Render(m_renderer.get(), D2D1::RectF(left + 11, 337, edge - 11, 390), accent, shade);
+                }
+            }
+
+            const auto& report = m_cached_net_usage;
+            const bool native = report.ready && report.status != ReportStatus::Failed && !report.attribution_failed &&
+                report.total_download + report.total_upload > 0 && !report.items.empty();
+            text(L"Today's data usage", 18, 418, 222, 17, ink, true);
+            if (native) {
+                right(L"Windows records", kContentRight, 422, 195, 11.5f, muted);
+            } else if (!live.coverage_start.empty()) {
+                right(L"Tracked since " + live.coverage_start, kContentRight, 422, 195, 11.5f, muted);
+            }
+            struct DailyRow { std::wstring name; uint64_t bytes; const wchar_t* category; };
+            std::vector<DailyRow> daily;
+            if (native) {
+                for (const auto& e : report.items) {
+                    const bool unknown = e.id == L"__OS_UNATTRIBUTED__" || e.id == L"__ATTR_FAILED__";
+                    daily.push_back({e.display_name, e.Combined(), unknown ? L"Unattributed" :
+                                    e.category == AppUsageCategory::Service ? L"Service" : L""});
+                }
+            } else {
+                for (const auto& e : live.entries) {
+                    daily.push_back({e.name, e.today_download + e.today_upload, e.name == L"System" ? L"System" :
+                                    e.id.starts_with(L"pid:") ? L"Process" :
+                                    _wcsicmp(e.name.c_str(), L"svchost.exe") == 0 ? L"Service host" : L""});
+                }
+            }
+            std::sort(daily.begin(), daily.end(), [](const auto& a, const auto& b) {
+                if (a.bytes != b.bytes) return a.bytes > b.bytes;
+                return a.name < b.name;
+            });
+            surface(D2D1::RectF(18, 445, kContentRight, 541));
+            int count = 0;
+            for (const auto& e : daily) {
+                if (count == 3 || !e.bytes) break;
+                const float row = 445 + count * 32.0f;
+                if (count > 0) rule(28, kContentRight - 10, row);
+                const auto label = *e.category ? e.name + L" \u00B7 " + e.category : e.name;
+                text(label, 29, row + 7, 302, 12.5f, ink);
+                right(FormatMemory(e.bytes), kContentRight - 11, row + 7, 103, 12.5f, ink, true);
+                ++count;
+            }
+            if (count == 0) {
+                text(L"Daily totals appear as app traffic is recorded.", 29, 455, 410, 12.5f, ink);
+                text(L"Since app start  \u00B7  \u2193 " + FormatMemory(d.total_session_download) + L"   \u2191 " +
+                     FormatMemory(d.total_session_upload), 29, 484, 410, 12, muted);
+            }
         }
-        const float top=(m_height-280)/2.0f;
-        text(m_pending_kill.is_service?L"Stop this service?":L"Close this process?",30,top,420,22,ink,true);
-        text(m_pending_kill.display_name.empty()?m_pending_kill.name:m_pending_kill.display_name,30,top+44,420,16,mint,true);
-        text(m_pending_targets.size()>1?std::format(L"{} processes of this app will be closed",m_pending_targets.size()):m_pending_kill.is_service?L"Service: "+m_pending_kill.service_name:std::format(L"PID {}",m_pending_kill.pid),30,top+76,420,13,muted);
-        text(L"Unsaved work in this application may be lost.",30,top+116,420,14,amber);
-        text(L"Confirm to request termination.",30,top+144,420,14,ink);
-        button(D2D1::RectF(30,top+198,232,top+240),50,m_pending_kill.is_service?L"Stop service":L"Force Close");
-        button(D2D1::RectF(248,top+198,450,top+240),51,L"Cancel",true);
+        if (m_quick_filter != 1) {
+            const float systemTop = m_quick_filter == 0 ? kNetworkBottom + 12.0f : kOverviewTop + 6.0f;
+            auto processes = m_top_processes;
+            for (int kind = 0; kind < 2; ++kind) {
+                const float top = systemTop + kind * kSystemGroupHeight;
+                const auto accent = kind == 0 ? blue : mint;
+                std::sort(processes.begin(), processes.end(), [kind](const auto& a, const auto& b) {
+                    if (kind == 1 && a.memory_bytes != b.memory_bytes) return a.memory_bytes > b.memory_bytes;
+                    if (a.cpu_percent != b.cpu_percent) return a.cpu_percent > b.cpu_percent;
+                    if (a.memory_bytes != b.memory_bytes) return a.memory_bytes > b.memory_bytes;
+                    return a.pid < b.pid;
+                });
+                text(kind == 0 ? L"Highest CPU usage" : L"Most memory used", 18, top, 420, 16, ink, true);
+                surface(D2D1::RectF(18, top + 28, kContentRight, top + 149));
+                for (size_t i = 0; i < (std::min)(size_t{3}, processes.size()); ++i) {
+                    const auto& p = processes[i];
+                    const float row = top + 28 + i * 40.0f;
+                    if (i > 0) rule(28, kContentRight - 10, row);
+                    text(p.name, 29, row + 3, 252, 12.5f, ink, true);
+                    text(std::format(L"PID {}", p.pid), 29, row + 21, 185, 10.5f, muted);
+                    right(kind == 0 ? FormatPercent(p.cpu_percent) : FormatMemory(p.memory_bytes), 392, row + 9, 99, 12.5f, accent, true);
+                    endProcess(row + 5, {p.name, p.name, p.pid, false, L""});
+                }
+                if (processes.empty()) text(L"Waiting for running processes\u2026", 29, top + 47, 410, 13, muted);
+            }
+        }
+    } else if (m_page == 1) {
+        auto processes = m_top_processes;
+        std::sort(processes.begin(), processes.end(), [&](const auto& a, const auto& b) {
+            if (m_sort_memory && a.memory_bytes != b.memory_bytes) return a.memory_bytes > b.memory_bytes;
+            if (a.cpu_percent != b.cpu_percent) return a.cpu_percent > b.cpu_percent;
+            if (a.memory_bytes != b.memory_bytes) return a.memory_bytes > b.memory_bytes;
+            return a.pid < b.pid;
+        });
+        float y = viewportTop;
+        for (const auto& p : processes) {
+            if (y != viewportTop) rule(28, kContentRight - 10, y);
+            text(p.name, 28, y + 5, 206, 13, ink, true);
+            text(std::format(L"PID {}", p.pid), 28, y + 23, 206, 10.5f, muted);
+            right(FormatPercent(p.cpu_percent), 304, y + 12, 62, 12.5f, blue, true);
+            right(p.memory_bytes ? FormatMemory(p.memory_bytes) : L"\u2014", 392, y + 12, 80, 12.5f, ink);
+            endProcess(y + 8, {p.name, p.name, p.pid, false, L""});
+            y += kProcessRowStep;
+        }
+        if (processes.empty()) text(L"Waiting for running processes\u2026", 28, y + 12, 410, 13, muted);
+    } else {
+        float y = viewportTop;
+        for (const auto& disk : m_cached_drives) {
+            const int id = 100 + disk.letter - L'A';
+            const bool lowSpace = disk.used_pct >= 90;
+            const auto rect = D2D1::RectF(18, y, kContentRight, y + 69);
+            surface(rect, m_hover == id ? 0x25344C : 0x1B2637);
+            surface(D2D1::RectF(29, y + 10, 63, y + 44), 0x2A3B57, 7);
+            text(std::wstring(1, disk.letter) + L":", 37, y + 16, 23, 14, blue, true);
+            text(disk.label, 75, y + 5, 279, 14, ink, true);
+            right(L"Open \u2197", 439, y + 7, 77, 11.5f, blue, true);
+            text(std::format(L"{} free of {}", FormatMemory(disk.free), FormatMemory(disk.total)), 75, y + 27, 234, 12, muted);
+            right(std::format(L"{:.0f}% used", disk.used_pct), 439, y + 27, 116, 11.5f, lowSpace ? amber : muted, lowSpace);
+            meter(75, y + 52, 364, disk.used_pct, lowSpace ? amber : mint);
+            if (disk.letter >= L'A' && disk.letter <= L'Z') reg(rect, id);
+            y += kDriveRowStep;
+        }
+        if (m_cached_drives.empty()) {
+            text(m_storage_refreshing ? L"Reading drives\u2026" : L"No accessible drives. Try Refresh.",
+                 28, y + 12, 410, 13, muted);
+        }
     }
-    target->SetTransform(D2D1::Matrix3x2F::Identity());m_renderer->EndDraw();
+    body = false;
+    target->SetTransform(base);
+    target->PopAxisAlignedClip();
+    if (MaxScroll() > 0) {
+        surface(D2D1::RectF(463, viewportTop, 468, kViewportBottom), 0x243246, 2.5f);
+        surface(ScrollThumb(), m_scroll_dragging ? 0xA6C2FF : 0x657C9C, 2.5f);
+    }
+
+    rule(18, 462, 558);
+    button(D2D1::RectF(18, 568, 107, 603), 0, L"Copy IP");
+    button(D2D1::RectF(113, 568, 218, 603), 1, L"Data usage", ButtonStyle::Filled);
+    button(D2D1::RectF(224, 568, 359, 603), 2, L"Task Manager");
+    button(D2D1::RectF(365, 568, 462, 603), 8, L"Settings");
+    if (!m_notice.empty()) text(m_notice, 19, 608, 442, 11.5f, blue);
+    else right(L"Esc to close", 461, 608, 125, 11, muted);
+
+    if (m_confirm_active) {
+        m_controls.clear();
+        m_renderer->FillRoundedRect(D2D1::RectF(0, 0, float(m_width), float(m_height)), 0, D2D1::ColorF(0x070D17, .88f));
+        if (m_service_picker) {
+            surface(D2D1::RectF(20, 107, 460, 524));
+            text(L"Choose a service to stop", 34, 119, 411, 22, ink, true);
+            text(m_pending_kill.display_name, 34, 157, 411, 15, blue, true);
+            text(L"Select a service running in this host.", 34, 184, 411, 13, muted);
+            for (int i = 0; i < 4; ++i) {
+                const size_t index = m_service_page * 4 + i;
+                if (index >= m_service_options.size()) break;
+                const auto& option = m_service_options[index];
+                button(D2D1::RectF(34, 218 + i * 44.0f, 446, 256 + i * 44.0f), 60 + i, option.display_name, ButtonStyle::Filled);
+            }
+            const int pages = (std::max)(1, int((m_service_options.size() + 3) / 4));
+            button(D2D1::RectF(34, 405, 136, 441), 80, L"Previous", ButtonStyle::Quiet, false, m_service_page > 0);
+            text(std::format(L"Page {} of {}", m_service_page + 1, pages), 205, 414, 94, 12, muted);
+            button(D2D1::RectF(344, 405, 446, 441), 81, L"Next", ButtonStyle::Quiet, false, m_service_page + 1 < pages);
+            button(D2D1::RectF(324, 466, 446, 508), 51, L"Cancel", ButtonStyle::Quiet, true);
+        } else {
+            const float top = (m_height - 230) / 2.0f;
+            surface(D2D1::RectF(26, top, 454, top + 230));
+            text(m_pending_kill.is_service ? L"Stop this service?" : L"Force close this app?", 42, top + 16, 396, 22, ink, true);
+            const auto& name = m_pending_kill.display_name.empty() ? m_pending_kill.name : m_pending_kill.display_name;
+            text(name, 42, top + 55, 396, 16, blue, true);
+            text(m_pending_targets.size() > 1 ? std::format(L"{} processes will close", m_pending_targets.size()) :
+                 m_pending_kill.is_service ? L"Service: " + m_pending_kill.service_name : std::format(L"PID {}", m_pending_kill.pid),
+                 42, top + 82, 396, 13, muted);
+            text(L"Unsaved work may be lost.", 42, top + 123, 396, 14, amber);
+            button(D2D1::RectF(196, top + 173, 316, top + 213), 50, m_pending_kill.is_service ? L"Stop service" : L"Force close", ButtonStyle::Destructive);
+            button(D2D1::RectF(324, top + 173, 438, top + 213), 51, L"Cancel", ButtonStyle::Quiet, true);
+        }
+    }
+    target->SetTransform(D2D1::Matrix3x2F::Identity());
+    m_renderer->EndDraw();
 }
 
 } // namespace tmp

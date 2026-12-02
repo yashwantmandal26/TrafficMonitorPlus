@@ -9,6 +9,43 @@
 
 namespace tmp {
 
+namespace {
+GpuAdapterType QueryGpuAdapterType(IDXCoreAdapterFactory* factory, const std::wstring& key) {
+    if (!factory) return GpuAdapterType::Unknown;
+    unsigned int high = 0, low = 0;
+    if (swscanf_s(key.c_str(), L"luid_0x%x_0x%x", &high, &low) != 2) return GpuAdapterType::Unknown;
+    ComPtr<IDXCoreAdapter> adapter;
+    LUID luid{low, static_cast<LONG>(high)};
+    bool integrated = false, hardware = false;
+    if (SUCCEEDED(factory->GetAdapterByLuid(luid, IID_PPV_ARGS(&adapter))) &&
+        SUCCEEDED(adapter->GetProperty(DXCoreAdapterProperty::IsHardware, &hardware)) && hardware &&
+        SUCCEEDED(adapter->GetProperty(DXCoreAdapterProperty::IsIntegrated, &integrated))) {
+        return integrated ? GpuAdapterType::Integrated : GpuAdapterType::Discrete;
+    }
+    return GpuAdapterType::Unknown;
+}
+
+void ClassifyGpuAdapters(const std::vector<std::wstring>& keys, std::map<std::wstring, GpuAdapterType>& gpu_types) {
+    if (keys.empty()) return;
+    // DXCore reports integrated/discrete for this exact LUID, including Intel
+    // discrete and AMD integrated devices. Optional on older Windows 10 builds.
+    HMODULE module = LoadLibraryExW(L"dxcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!module) return;
+    using CreateFactory = HRESULT(WINAPI*)(REFIID, void**);
+    auto create = reinterpret_cast<CreateFactory>(GetProcAddress(module, "DXCoreCreateAdapterFactory"));
+    {
+        ComPtr<IDXCoreAdapterFactory> factory;
+        if (create && SUCCEEDED(create(IID_PPV_ARGS(&factory)))) {
+            for (const auto& key : keys) {
+                const auto type = QueryGpuAdapterType(factory.Get(), key);
+                if (type != GpuAdapterType::Unknown) gpu_types[key] = type;
+            }
+        }
+    }
+    FreeLibrary(module);
+}
+} // namespace
+
 // NVAPI Thermal Settings structure
 #pragma pack(push, 8)
 struct NV_GPU_THERMAL_SETTINGS_V2 {
@@ -130,11 +167,17 @@ void HardwareMonitor::DetectGpuType() {
     FreeLibrary(dxgi);
     // Keep the previous inventory if display reconfiguration interrupted enumeration.
     if (!complete) return;
-    std::erase_if(m_gpu_labels, [&](const auto& entry) { return !vendors.contains(entry.first); });
+    std::erase_if(m_gpu_types, [&](const auto& entry) { return !vendors.contains(entry.first); });
+    std::vector<std::wstring> unclassified;
+    for (const auto& [key, vendor] : vendors) {
+        if (!m_gpu_types.contains(key)) unclassified.push_back(key);
+    }
+    ClassifyGpuAdapters(unclassified, m_gpu_types);
     m_gpu_vendors = std::move(vendors);
     m_hardware_gpu_count = m_gpu_vendors.size();
     m_nvidia_gpu_count = std::count_if(m_gpu_vendors.begin(), m_gpu_vendors.end(),
         [](const auto& entry) { return entry.second == 0x10DE; });
+    m_has_dedicated_gpu = HasDedicatedGpu(m_gpu_types);
     if (!m_gpu_vendors.contains(GpuAdapterKey(m_active_gpu_engine))) m_active_gpu_engine.clear();
     if (m_hardware_gpu_count == 1) m_gpu_prefix = GetActiveGpuLabel(m_gpu_vendors.begin()->first);
     else m_gpu_prefix = GetActiveGpuLabel(m_active_gpu_engine);
@@ -198,32 +241,12 @@ void HardwareMonitor::PollPdhGpu() {
 
 std::wstring HardwareMonitor::GetActiveGpuLabel(const std::wstring& engine) {
     const auto key = GpuAdapterKey(engine);
-    if(key.empty())return L"GPU:";
-    if (auto found = m_gpu_labels.find(key); found != m_gpu_labels.end()) return found->second;
-    unsigned int high = 0, low = 0;
-    std::wstring label = L"GPU:";
-    if (swscanf_s(key.c_str(), L"luid_0x%x_0x%x", &high, &low) != 2) return label;
-    // DXCore reports integrated/discrete for this exact LUID, including Intel
-    // discrete and AMD integrated devices. Optional on older Windows 10 builds.
-    HMODULE module = LoadLibraryExW(L"dxcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (module) {
-        using CreateFactory = HRESULT(WINAPI*)(REFIID, void**);
-        auto create = reinterpret_cast<CreateFactory>(GetProcAddress(module, "DXCoreCreateAdapterFactory"));
-        {
-            ComPtr<IDXCoreAdapterFactory> factory;
-            ComPtr<IDXCoreAdapter> adapter;
-            LUID luid{low, static_cast<LONG>(high)};
-            bool integrated = false, hardware = false;
-            if (create && SUCCEEDED(create(IID_PPV_ARGS(&factory))) &&
-                SUCCEEDED(factory->GetAdapterByLuid(luid, IID_PPV_ARGS(&adapter))) &&
-                SUCCEEDED(adapter->GetProperty(DXCoreAdapterProperty::IsHardware, &hardware)) && hardware &&
-                SUCCEEDED(adapter->GetProperty(DXCoreAdapterProperty::IsIntegrated, &integrated)))
-                label = integrated ? L"iGPU:" : L"dGPU:";
-        }
-        FreeLibrary(module);
+    if (key.empty()) return L"GPU:";
+    if (m_gpu_vendors.contains(key) && !m_gpu_types.contains(key)) {
+        ClassifyGpuAdapters({key}, m_gpu_types);
+        m_has_dedicated_gpu = HasDedicatedGpu(m_gpu_types);
     }
-    if (label != L"GPU:") m_gpu_labels[key] = label;
-    return label;
+    return SelectGpuPrefix(engine, m_gpu_types, m_has_dedicated_gpu);
 }
 
 std::wstring HardwareMonitor::GetStatus() const {

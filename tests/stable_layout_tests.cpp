@@ -15,22 +15,26 @@ int main() {
         tmp::Theme theme; theme.Init(true);
         tmp::TextRenderer text(&renderer,&theme);
         auto settings=tmp::Settings::GetDefaults();
-        tmp::TelemetryData low{},high{};
+        tmp::TelemetryData low{},high{},generic{};
         low.gpu_prefix=L"iGPU:";low.cpu_usage_percent=1;low.cpu_temp_celsius=35;
         high.gpu_prefix=L"dGPU:";high.cpu_usage_percent=100;high.cpu_temp_celsius=95;
         high.download_bytes_per_sec=5000000000.0;high.upload_bytes_per_sec=999999;
         auto items=settings.GetEnabledItemsSorted();
         auto first=text.PrepareItems(low,items,true);
         auto second=text.PrepareItems(high,items,true);
-        if(first.size()!=second.size())return 1;
+        auto third=text.PrepareItems(generic,items,true);
+        if(first.size()!=second.size()||first.size()!=third.size())return 1;
+        bool checked_generic_gpu=false;
         bool changing_color=false;
         auto same=[](D2D1_COLOR_F a,D2D1_COLOR_F b){return std::abs(a.r-b.r)<0.001f&&std::abs(a.g-b.g)<0.001f&&std::abs(a.b-b.b)<0.001f;};
         for(size_t i=0;i<first.size();++i) {
             if(first[i].width!=second[i].width || first[i].label_width!=second[i].label_width || first[i].value_width!=second[i].value_width)++failures;
+            if(first[i].width!=third[i].width || first[i].label_width!=third[i].label_width || first[i].value_width!=third[i].value_width)++failures;
+            if(third[i].item==tmp::DisplayItem::GpuUsage){checked_generic_gpu=true;if(third[i].label!=L"GPU:")++failures;}
             if(!same(second[i].label_color, theme.GetLabelColor()))++failures;
             if(first[i].value_color.r!=second[i].value_color.r || first[i].value_color.g!=second[i].value_color.g)changing_color=true;
         }
-        if(!changing_color)++failures;
+        if(!checked_generic_gpu||!changing_color)++failures;
         for(double speed:{0.0,99.95*1024,999.99*1024,99.95*1024*1024,999.9*1024*1024,10.0*1024*1024*1024}) {
             auto sample=low;sample.download_bytes_per_sec=speed;
             auto prepared=text.PrepareItems(sample,{{tmp::DisplayItem::DownloadSpeed,{true,0,L""}}},true);
@@ -69,8 +73,17 @@ int main() {
         const auto temperatures = text.PrepareItems(spike, {{tmp::DisplayItem::CpuTemp, {true, 0, L""}},
             {tmp::DisplayItem::GpuTemp, temp_without_units}}, true);
         if (temperatures.size() != 2 || temperatures[0].value != L"57\u00b0C" || temperatures[1].value != L"59" ||
-            !same(temperatures[0].value_color, red) || !same(temperatures[1].value_color, red)) {
-            std::cerr << "Temperatures must show rounded averages and respond to raw thermal thresholds\n";
+            same(temperatures[0].value_color, red) || same(temperatures[1].value_color, red)) {
+            std::cerr << "Temperatures must show rounded smoothed values without flashing red on a single raw spike\n";
+            ++failures;
+        }
+        auto sustained = spike;
+        sustained.cpu_temperature_summary = {82.0, 95, L"CPU Package"};
+        sustained.gpu_temperature_summary = {81.0, 91, L"GPU core"};
+        const auto hot_temperatures = text.PrepareItems(sustained, {{tmp::DisplayItem::CpuTemp, {true, 0, L""}},
+            {tmp::DisplayItem::GpuTemp, temp_without_units}}, true);
+        if (hot_temperatures.size() != 2 || !same(hot_temperatures[0].value_color, red) || !same(hot_temperatures[1].value_color, red)) {
+            std::cerr << "Sustained high smoothed temperatures must reach thermal alert red\n";
             ++failures;
         }
         const std::map<tmp::DisplayItem,COLORREF> custom_values={{tmp::DisplayItem::CpuUsage,RGB(0,255,0)}};
