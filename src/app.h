@@ -1,4 +1,5 @@
 // TrafficMonitorPlus - Application Controller
+// Copyright (C) 2026 Yashwant Mandal
 #pragma once
 #include "pch.h"
 #include "types.h"
@@ -17,6 +18,7 @@
 #include "windows/tray_icon.h"
 #include "windows/taskbar_host.h"
 #include "windows/flyout_window.h"
+#include "windows/usage_hover_card.h"
 #include "windows/settings_window.h"
 #include "telemetry/process_monitor.h"
 #include "telemetry/usage_history.h"
@@ -112,6 +114,11 @@ private:
     /// Build and show the tray context menu.
     void ShowTrayMenu();
     void PreviewLayout(const Settings* draft);
+    void BindTaskbarCallbacks();
+    std::vector<ProcessInfo> BuildProcessSnapshot() const;
+    void HandleTaskbarHoverMove(POINT client_px);
+    void HandleTaskbarHoverLeave();
+    void HandleTaskbarClickAt(POINT client_px);
 
     /// Copy text to the Windows clipboard.
     static bool CopyToClipboard(HWND owner, const std::wstring& text);
@@ -157,15 +164,24 @@ private:
     std::unique_ptr<TextRenderer>    m_text_renderer;
     std::unique_ptr<TrayIcon>        m_tray;
     std::unique_ptr<TaskbarHost>     m_taskbar;
+    std::unique_ptr<UsageHoverCard>  m_usage_hover_card;
     std::unique_ptr<FlyoutWindow>    m_flyout;
     std::unique_ptr<SettingsWindow>  m_settings_window;
     std::unique_ptr<ProcessMonitor>  m_process_monitor;
     std::unique_ptr<LiveNetworkMonitor> m_live_network;
     std::unique_ptr<Updater>         m_updater;
 
+    std::vector<HitItem> m_taskbar_hit_items;
+    std::optional<DisplayItem> m_last_clicked_item;
+    bool m_hover_pending = false;
+    POINT m_hover_anchor{};
+    bool m_hover_above = true;
+    std::chrono::steady_clock::time_point m_last_bg_process_poll{};
+
     // Window class name for hidden message window
     static constexpr const wchar_t* MSG_WND_CLASS = L"TrafficMonitorPlusMsg";
     static constexpr UINT TIMER_ID = 1;
+    static constexpr UINT HOVER_TIMER_ID = 2;
     static constexpr int  HOTKEY_ID = 9001;
 };
 

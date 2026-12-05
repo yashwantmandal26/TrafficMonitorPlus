@@ -240,27 +240,36 @@ void TextRenderer::DrawItem(const RenderItem& item, float x, float y, float labe
 }
 
 float TextRenderer::RenderHorizontal(const std::vector<RenderItem>& items, float x, float y, float spacing) {
+    return RenderHorizontalImpl(items, x, y, spacing, true);
+}
+
+float TextRenderer::RenderHorizontalImpl(const std::vector<RenderItem>& items, float x, float y, float spacing, bool clear_hits) {
+    if (clear_hits) m_hit_items.clear();
     if (!m_renderer) return 0;
     float current = x, end = x;
     for (const auto& item : items) {
         DrawItem(item, current, y, item.label_width);
         const float item_span = item.offset_x + item.width;
+        m_hit_items.push_back({item.item, D2D1::RectF(current + item.offset_x, y, current + item_span, y + item.height + 2)});
         end = (std::max)(end, current + item_span);
         current += (std::max)(1.0f, item_span + spacing);
     }
     return end - x;
 }
 float TextRenderer::RenderVertical(const std::vector<RenderItem>& items, float x, float y, float spacing) {
+    m_hit_items.clear();
     if (!m_renderer) return 0;
     float current = y, end = y;
     for (const auto& item : items) {
         DrawItem(item, x, current, item.label_width);
+        m_hit_items.push_back({item.item, D2D1::RectF(x + item.offset_x, current, x + item.offset_x + item.width, current + item.height + 2)});
         end = (std::max)(end, current + item.height + 2);
         current += (std::max)(1.0f, item.height + 2 + spacing);
     }
     return end - y;
 }
 float TextRenderer::RenderTwoRows(const std::vector<RenderItem>& items, float x, float y, float spacing, float row_height) {
+    m_hit_items.clear();
     if (!m_renderer) return 0;
     float current = x, end = x;
     for (size_t i = 0; i < items.size(); i += 2) {
@@ -268,9 +277,14 @@ float TextRenderer::RenderTwoRows(const std::vector<RenderItem>& items, float x,
         const auto* bottom = i + 1 < items.size() ? &items[i + 1] : nullptr;
         const float label = (std::max)(top.label_width, bottom ? bottom->label_width : 0);
         DrawItem(top, current, y, label);
-        if (bottom) DrawItem(*bottom, current, y + row_height, label);
         const float top_col = top.offset_x + label + (top.label.empty() ? 0.0f : top.label_gap) + top.value_width;
-        const float btm_col = bottom ? (bottom->offset_x + label + (bottom->label.empty() ? 0.0f : bottom->label_gap) + bottom->value_width) : 0.0f;
+        m_hit_items.push_back({top.item, D2D1::RectF(current + top.offset_x, y, current + top_col, y + top.height + 2)});
+        float btm_col = 0.0f;
+        if (bottom) {
+            DrawItem(*bottom, current, y + row_height, label);
+            btm_col = bottom->offset_x + label + (bottom->label.empty() ? 0.0f : bottom->label_gap) + bottom->value_width;
+            m_hit_items.push_back({bottom->item, D2D1::RectF(current + bottom->offset_x, y + row_height, current + btm_col, y + row_height + bottom->height + 2)});
+        }
         const float column = (std::max)(top_col, btm_col);
         end = (std::max)(end, current + column);
         current += (std::max)(1.0f, column + spacing);
@@ -278,6 +292,10 @@ float TextRenderer::RenderTwoRows(const std::vector<RenderItem>& items, float x,
     return end - x;
 }
 float TextRenderer::RenderStacked(const std::vector<RenderItem>& items,float x,float y,float spacing,float row_height){
+    return RenderStackedImpl(items, x, y, spacing, row_height, true);
+}
+float TextRenderer::RenderStackedImpl(const std::vector<RenderItem>& items,float x,float y,float spacing,float row_height,bool clear_hits){
+    if (clear_hits) m_hit_items.clear();
     if(!m_renderer)return 0;
     float current=x,end=x;
     for(const auto& item:items){
@@ -291,11 +309,13 @@ float TextRenderer::RenderStacked(const std::vector<RenderItem>& items,float x,f
         m_renderer->DrawText(label,draw_x+(width-m_renderer->MeasureText(label).width)/2,y,item.label_color);
         const float value_x=draw_x+(std::max)(0.0f,(width-m_renderer->MeasureText(item.value).width)/2);
         m_renderer->DrawText(item.value,D2D1::RectF(value_x,y+row_height,draw_x+width,y+row_height+item.height+2),item.value_color);
+        m_hit_items.push_back({item.item, D2D1::RectF(draw_x, y, draw_x + width, y + row_height + item.height + 2)});
         end=(std::max)(end,draw_x+width);current+=(std::max)(1.0f,item.offset_x+width+spacing);
     }
     m_renderer->SetFont(m_family,m_base_size,m_bold);return end-x;
 }
 float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float x,float y,float spacing,float available_height,float row_height){
+    m_hit_items.clear();
     if(!m_renderer||items.empty())return 0;
     const bool two_rows=available_height+0.01f>=row_height*2;
     // Fixed row meaning: network first, then CPU/GPU usage, then CPU/GPU
@@ -352,8 +372,11 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
                 max_extent = (std::max)(max_extent, row_extent);
             }
             width=max_extent;
-            for(size_t row=0;row<group.size();++row)
-                DrawItem(group[row],current,y+row*row_height,label);
+            for(size_t row=0;row<group.size();++row){
+                const float ry = y + row * row_height;
+                DrawItem(group[row],current,ry,label);
+                m_hit_items.push_back({group[row].item, D2D1::RectF(current + group[row].offset_x, ry, current + width, ry + group[row].height + 2)});
+            }
         }else if(two_rows&&group.size()==1){
             const auto& item=group[0];
             m_renderer->SetFont(m_family,item.font_size,m_bold);
@@ -362,12 +385,40 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
             if(item.item==DisplayItem::GpuUsage)label_width=(std::max)(label_width,m_renderer->MeasureText(L"dGPU").width);
             m_renderer->SetFont(m_family,m_base_size,m_bold);
             const float stacked_width=(std::max)(std::ceil(label_width)+2,item.value_width);
-            if(stacked_width<item.width)width=RenderStacked(group,current,y,0,row_height);
-            else{DrawItem(item,current,y,item.label_width);width=item.offset_x+item.width;}
-        }else width=RenderHorizontal(group,current,y,gap);
+            if(stacked_width<item.width)width=RenderStackedImpl(group,current,y,0,row_height,false);
+            else{
+                DrawItem(item,current,y,item.label_width);
+                width=item.offset_x+item.width;
+                m_hit_items.push_back({item.item, D2D1::RectF(current + item.offset_x, y, current + width, y + item.height + 2)});
+            }
+        }else width=RenderHorizontalImpl(group,current,y,gap,false);
         end=(std::max)(end,current+width);current+=(std::max)(1.0f,width+gap);
     }
     return end-x;
+}
+
+std::optional<HitItem> TextRenderer::HitTest(const std::vector<HitItem>& items, float dip_x, float dip_y) {
+    for (const auto& entry : items) {
+        if (dip_x >= entry.rect.left - 2.0f && dip_x <= entry.rect.right + 2.0f &&
+            dip_y >= entry.rect.top - 2.0f && dip_y <= entry.rect.bottom + 2.0f) {
+            return entry;
+        }
+    }
+    const HitItem* best = nullptr;
+    float best_dist2 = 64.0f;
+    for (const auto& entry : items) {
+        const float dx = dip_x < entry.rect.left ? (entry.rect.left - dip_x) :
+                         dip_x > entry.rect.right ? (dip_x - entry.rect.right) : 0.0f;
+        const float dy = dip_y < entry.rect.top ? (entry.rect.top - dip_y) :
+                         dip_y > entry.rect.bottom ? (dip_y - entry.rect.bottom) : 0.0f;
+        const float d2 = dx * dx + dy * dy;
+        if (d2 <= best_dist2) {
+            best_dist2 = d2;
+            best = &entry;
+        }
+    }
+    if (best) return *best;
+    return std::nullopt;
 }
 } // namespace tmp
 

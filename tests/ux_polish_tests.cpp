@@ -7,6 +7,7 @@
 #include "rendering/theme.h"
 #include "windows/settings_window.h"
 #include "windows/flyout_window.h"
+#include "windows/usage_hover_card.h"
 #include "windows/tray_icon.h"
 #include "../res/version.h"
 #include <iostream>
@@ -290,6 +291,23 @@ int main() {
 
             flyout.Hide();
         }
+    }
+
+    // ─── Test 6: Compact Today's Data Usage Hover Card ──────────────────────
+    std::cout << "\n[Test 6] Compact Today's Data Usage Hover Card\n";
+    {
+        tmp::UsageHoverCard card;
+        check(card.Init(GetModuleHandleW(nullptr)), "UsageHoverCard initialized");
+        card.UpdateUsage(L"2026-12-05", { 2147483648ULL, 331350016ULL });
+        card.ShowAt(POINT{ 600, 900 }, true);
+        MSG msg{};
+        while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        check(card.IsVisible(), "UsageHoverCard visible after ShowAt");
+        card.Hide();
+        check(!card.IsVisible(), "UsageHoverCard hides cleanly");
     }
 
     CoUninitialize();

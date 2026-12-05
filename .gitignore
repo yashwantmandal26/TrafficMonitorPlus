@@ -13,3 +13,9 @@
 
 /scratch/
 /prerequisites/
+/TrafficMonitorPlus.exe
+/TrafficMonitorPlus.exe.config
+/TrafficMonitorPlus.sys
+/config.json
+/sensor-diagnostics.txt
+/hardware-*-diagnostics.txt

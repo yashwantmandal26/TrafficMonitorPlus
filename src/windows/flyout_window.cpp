@@ -1,6 +1,8 @@
 // TrafficMonitorPlus - Interactive Quick Panel Dashboard Window Implementation
+// Copyright (C) 2026 Yashwant Mandal
 #include "pch.h"
 #include "windows/flyout_window.h"
+#include "telemetry/system_process_guard.h"
 #include "utils/string_utils.h"
 #include "rendering/dpi_helper.h"
 #include <winsvc.h>
@@ -50,11 +52,11 @@ void FlyoutWindow::PrepareNetworkClose(const std::wstring& id) {
     const auto services=reinterpret_cast<const ENUM_SERVICE_STATUS_PROCESSW*>(buffer.data());
     for(DWORD i=0;i<count;++i){const auto& svc=services[i];
         const auto it=active.find(svc.ServiceStatusProcess.dwProcessId);
-        if(it!=active.end())m_service_options.push_back({entry->name,svc.lpDisplayName,it->first,true,svc.lpServiceName,it->second,id});
+        if(it!=active.end())m_service_options.push_back({entry->name,svc.lpDisplayName,it->first,true,svc.lpServiceName,it->second,id,true});
     }
     if(!m_service_options.empty()){
         m_service_picker=true;m_confirm_active=true;m_focus=0;
-        m_pending_kill={entry->name,entry->name,0,true,L""};return;
+        m_pending_kill={entry->name,entry->name,0,true,L"",0,id,true};return;
     }
     if(_wcsicmp(entry->name.c_str(),L"svchost.exe")==0){m_notice=L"No verified service can be stopped for this host.";return;}
     // App rows aggregate executable instances (e.g. a browser's network workers).
@@ -67,7 +69,7 @@ void FlyoutWindow::PrepareNetworkClose(const std::wstring& id) {
             HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pe.th32ProcessID);
             wchar_t path[32768]{};DWORD length=_countof(path);FILETIME birth{},exit{},kernel{},user{};
             if(process&&QueryFullProcessImageNameW(process,0,path,&length)&&_wcsicmp(path,id.c_str())==0&&GetProcessTimes(process,&birth,&exit,&kernel,&user))
-                m_pending_targets.push_back({pe.szExeFile,entry->name,pe.th32ProcessID,false,L"",(uint64_t(birth.dwHighDateTime)<<32)|birth.dwLowDateTime,id});
+                m_pending_targets.push_back({pe.szExeFile,entry->name,pe.th32ProcessID,false,L"",(uint64_t(birth.dwHighDateTime)<<32)|birth.dwLowDateTime,id,IsSystemCriticalProcess(pe.szExeFile,id,false)});
             if(process)CloseHandle(process);
         }while(Process32NextW(snapshot,&pe));CloseHandle(snapshot);
     }
@@ -564,12 +566,23 @@ void FlyoutWindow::ActivateControl(int control) {
     else if (control >= 4 && control <= 6) ChangePage(control - 4);
     else if (control == 7) m_pinned = !m_pinned;
     else if (control == 8 && on_open_settings) on_open_settings();
-    else if (control == 9 || control == 10) { m_sort_memory = (control == 10); m_scroll = 0; m_focus = -1; }
+    else if (control == 9 || control == 10 || control == 16) {
+        m_process_sort = control == 10 ? ProcessSort::Memory :
+                         control == 16 ? ProcessSort::Gpu : ProcessSort::Cpu;
+        m_scroll = 0; m_focus = -1;
+    }
     else if (control == 11 || control == 12) Scroll(control == 11 ? -1 : 1);
     else if (control == 13) { RefreshStorageAsync(); m_notice = L"Refreshing storage..."; }
     else if (control == 14) ChangePage(1);
     else if (control == 15) RefreshNetworkUsage();
     else if (control >= 20 && control <= 22) { m_quick_filter = control - 20; m_scroll = 0; m_focus = -1; }
+    else if (control >= 30 && control <= 33) {
+        constexpr DisplayItem targets[] = {
+            DisplayItem::DownloadSpeed, DisplayItem::UploadSpeed, DisplayItem::CpuUsage, DisplayItem::RamUsage
+        };
+        FocusMetric(targets[control - 30]);
+        return;
+    }
     else if (control >= 100 && control < 126 && on_open_drive) on_open_drive(static_cast<wchar_t>(L'A' + control - 100));
     else if (control >= 200) {
         for (const auto& ka : m_kill_actions) {
@@ -586,6 +599,42 @@ void FlyoutWindow::ActivateControl(int control) {
     }
     NormalizePage();
     InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void FlyoutWindow::FocusMetric(DisplayItem item) {
+    m_confirm_active = false;
+    m_hover = m_focus = -1;
+    m_notice.clear();
+    m_scroll = 0;
+    switch (item) {
+        case DisplayItem::DownloadSpeed:
+        case DisplayItem::UploadSpeed:
+            m_page = 0;
+            m_quick_filter = 1;
+            break;
+        case DisplayItem::RamUsage:
+            m_page = 1;
+            m_process_sort = ProcessSort::Memory;
+            break;
+        case DisplayItem::GpuUsage:
+        case DisplayItem::GpuTemp:
+            m_page = 1;
+            m_process_sort = ProcessSort::Gpu;
+            break;
+        case DisplayItem::CpuUsage:
+        case DisplayItem::CpuTemp:
+        case DisplayItem::CpuFrequency:
+        case DisplayItem::BatteryWattage:
+            m_page = 1;
+            m_process_sort = ProcessSort::Cpu;
+            break;
+        default:
+            m_page = 0;
+            m_quick_filter = 0;
+            break;
+    }
+    NormalizePage();
+    if (IsVisible()) InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 void FlyoutWindow::ChangePage(int page) {
@@ -711,28 +760,50 @@ void FlyoutWindow::Render() {
         }
         m_controls.push_back({rect, id});
     };
-    enum class ButtonStyle { Quiet, Filled, Tab, Destructive };
+    enum class ButtonStyle { Quiet, Filled, Tab, Destructive, CloseBox, CloseCriticalBox };
     auto button = [&](D2D1_RECT_F rect, int id, const std::wstring& label, ButtonStyle style = ButtonStyle::Quiet,
                       bool selected = false, bool enabled = true, float size = 12.0f) {
         const bool hover = enabled && m_hover == id;
-        if (hover || selected || style == ButtonStyle::Filled || style == ButtonStyle::Destructive) {
+        const bool is_close = (style == ButtonStyle::CloseBox || style == ButtonStyle::CloseCriticalBox);
+        if (hover || selected || style == ButtonStyle::Filled || style == ButtonStyle::Destructive || is_close) {
             unsigned fill = hover ? 0x2A3950 : 0x1B2637;
             if (selected) fill = hover ? 0x344C75 : 0x283B5B;
             if (style == ButtonStyle::Destructive) fill = hover ? 0x633B48 : 0x462B37;
+            if (style == ButtonStyle::CloseBox) fill = hover ? 0x633B48 : 0x223047;
+            if (style == ButtonStyle::CloseCriticalBox) fill = hover ? 0x7A2B38 : 0x3F1F28;
             surface(rect, fill, 7);
+        }
+        if (is_close) {
+            const unsigned border_hex = style == ButtonStyle::CloseCriticalBox
+                ? (hover ? 0xFF6B7D : 0xD94B5E)
+                : (hover ? 0xE07A8C : 0x3D5273);
+            m_renderer->DrawRoundedRect(
+                D2D1::RectF(rect.left + 0.5f, rect.top + 0.5f, rect.right - 0.5f, rect.bottom - 0.5f),
+                7, D2D1::ColorF(border_hex), 1.0f);
         }
         if (style == ButtonStyle::Tab && selected) {
             const float center = (rect.left + rect.right) / 2;
             surface(D2D1::RectF(center - 12, rect.bottom - 3, center + 12, rect.bottom - 1), 0xA6C2FF, 1);
         }
         m_renderer->SetFont(L"Segoe UI", size, true);
-        const auto shown = fit(label, rect.right - rect.left - 10);
+        const float pad = is_close ? 4.0f : 10.0f;
+        const auto shown = fit(label, rect.right - rect.left - pad);
         const float width = m_renderer->MeasureText(shown).width;
         const float x = (rect.left + rect.right - width) / 2;
         const float y = (rect.top + rect.bottom - size * 1.55f) / 2;
-        const auto color = !enabled ? muted : style == ButtonStyle::Destructive ? coral : selected ? blue : ink;
+        const auto color = !enabled ? muted
+                         : style == ButtonStyle::Destructive ? coral
+                         : style == ButtonStyle::CloseCriticalBox ? (hover ? D2D1::ColorF(0xFFD8DC) : D2D1::ColorF(0xFF8C96))
+                         : (style == ButtonStyle::CloseBox && hover) ? coral
+                         : selected ? blue : ink;
         m_renderer->DrawText(shown, D2D1::RectF(x, y, x + width + 1, y + size * 1.55f + 2), color);
         if (enabled) reg(rect, id);
+    };
+    auto draw_critical_mark = [&](float x, float y) {
+        m_renderer->FillRoundedRect(D2D1::RectF(x, y, x + 14.0f, y + 14.0f), 4.0f, D2D1::ColorF(0x521F2A));
+        m_renderer->DrawRoundedRect(D2D1::RectF(x + 0.5f, y + 0.5f, x + 13.5f, y + 13.5f), 4.0f, D2D1::ColorF(0xFF5A6B), 1.0f);
+        m_renderer->SetFont(L"Segoe UI", 10.0f, true);
+        m_renderer->DrawText(L"!", D2D1::RectF(x + 5.0f, y - 0.5f, x + 13.0f, y + 14.0f), D2D1::ColorF(0xFF9AA4));
     };
     auto meter = [&](float x, float y, float width, double percent, D2D1_COLOR_F color) {
         surface(D2D1::RectF(x, y, x + width, y + 4), 0x324159, 2);
@@ -742,7 +813,9 @@ void FlyoutWindow::Render() {
     auto endProcess = [&](float y, const KillTarget& process) {
         if (!process.pid || process.pid == GetCurrentProcessId()) return;
         const int id = 200 + static_cast<int>(m_kill_actions.size());
-        button(D2D1::RectF(402, y, 446, y + 30), id, L"Close", ButtonStyle::Quiet, false, true, 11);
+        button(D2D1::RectF(416, y, 446, y + 30), id, L"\u00D7",
+               process.is_critical ? ButtonStyle::CloseCriticalBox : ButtonStyle::CloseBox,
+               false, true, 15.0f);
         m_kill_actions.push_back({id, process});
     };
 
@@ -760,6 +833,16 @@ void FlyoutWindow::Render() {
           stale ? amber : m_has_data ? mint : muted, true);
 
     const auto& d = m_latest_data;
+    auto format_mem_with_pct = [&](uint64_t bytes) -> std::wstring {
+        if (!bytes) return L"\u2014";
+        const auto mem = FormatMemory(bytes);
+        if (d.ram_total_bytes > 0) {
+            const double pct = (100.0 * static_cast<double>(bytes)) / static_cast<double>(d.ram_total_bytes);
+            if (pct >= 10.0) return std::format(L"{} ({:.0f}%)", mem, pct);
+            return std::format(L"{} ({:.1f}%)", mem, pct);
+        }
+        return mem;
+    };
     surface(D2D1::RectF(18, 71, 462, 123));
     const wchar_t* metricLabels[] = {L"Download", L"Upload", L"CPU", L"Memory"};
     const std::wstring metricValues[] = {FormatSpeed(d.download_bytes_per_sec), FormatSpeed(d.upload_bytes_per_sec),
@@ -767,6 +850,8 @@ void FlyoutWindow::Render() {
     const D2D1_COLOR_F metricColors[] = {blue, mint, ink, ink};
     for (int i = 0; i < 4; ++i) {
         const float left = 18 + i * 111.0f;
+        const D2D1_RECT_F cardRect = D2D1::RectF(left + 2, 73, left + 109, 121);
+        if (m_hover == 30 + i) surface(cardRect, 0x243248, 7);
         if (i > 0) m_renderer->DrawLine(D2D1::Point2F(left, 83), D2D1::Point2F(left, 111), line, 1);
         text(metricLabels[i], left + 11, 76, 92, 11, muted);
         text(m_has_data ? metricValues[i] : L"\u2014", left + 11, 93, 92, 16, metricColors[i], true);
@@ -777,6 +862,10 @@ void FlyoutWindow::Render() {
         const float x = 18 + i * 150.0f;
         button(D2D1::RectF(x, 132, x + 144, 166), 4 + i, tabs[i], ButtonStyle::Tab, m_page == i, true, 13);
     }
+    for (int i = 0; i < 4; ++i) {
+        const float left = 18 + i * 111.0f;
+        reg(D2D1::RectF(left + 2, 73, left + 109, 121), 30 + i);
+    }
     if (m_page == 0) {
         const wchar_t* filters[] = {L"All activity", L"Network", L"CPU & RAM"};
         for (int i = 0; i < 3; ++i) {
@@ -784,13 +873,15 @@ void FlyoutWindow::Render() {
             button(D2D1::RectF(x, 172, x + 96, 197), 20 + i, filters[i], ButtonStyle::Quiet, m_quick_filter == i, true, 11.5f);
         }
     } else if (m_page == 1) {
-        button(D2D1::RectF(18, 175, 125, 204), 9, L"Highest CPU", ButtonStyle::Quiet, !m_sort_memory);
-        button(D2D1::RectF(131, 175, 245, 204), 10, L"Most memory", ButtonStyle::Quiet, m_sort_memory);
+        button(D2D1::RectF(18, 175, 114, 204), 9, L"Highest CPU", ButtonStyle::Quiet, m_process_sort == ProcessSort::Cpu, true, 11.5f);
+        button(D2D1::RectF(120, 175, 222, 204), 10, L"Most memory", ButtonStyle::Quiet, m_process_sort == ProcessSort::Memory, true, 11.5f);
+        button(D2D1::RectF(228, 175, 326, 204), 16, L"Highest GPU", ButtonStyle::Quiet, m_process_sort == ProcessSort::Gpu, true, 11.5f);
         const auto count = m_top_processes.size();
-        right(std::format(L"{} {}", count, count == 1 ? L"process" : L"processes"), kContentRight, 181, 130, 11.5f, muted);
-        text(L"Process / PID", 28, 212, 190, 11, muted, true);
-        right(L"CPU", 304, 212, 64, 11, muted, true);
-        right(L"Memory", 392, 212, 80, 11, muted, true);
+        right(std::format(L"{} {}", count, count == 1 ? L"process" : L"processes"), kContentRight, 181, 118, 11.5f, muted);
+        text(L"Process / PID", 28, 212, 142, 11, muted, true);
+        right(L"CPU", 224, 212, 48, 11, m_process_sort == ProcessSort::Cpu ? blue : muted, true);
+        right(L"GPU", 278, 212, 48, 11, m_process_sort == ProcessSort::Gpu ? D2D1::ColorF(0xC4A7FF) : muted, true);
+        right(L"Memory", 406, 212, 120, 11, m_process_sort == ProcessSort::Memory ? mint : muted, true);
         rule(18, kContentRight, 231);
     } else {
         uint64_t free = 0;
@@ -843,12 +934,17 @@ void FlyoutWindow::Render() {
                         const float row = 278 + count * 41.0f;
                         rule(left + 10, edge - 10, row);
                         const bool identified = !entry.processes.empty() && fs::path(entry.id).is_absolute();
-                        text(entry.name, left + 11, row + 3, identified ? 145.0f : 190.0f, 12.5f, ink, true);
-                        text(FormatSpeed(rate(entry)), left + 11, row + 21, 145, 12, accent);
+                        const bool critical = IsSystemCriticalProcess(entry.name, entry.id, _wcsicmp(entry.name.c_str(), L"svchost.exe") == 0);
+                        if (critical) draw_critical_mark(left + 11.0f, row + 5.0f);
+                        const float name_x = critical ? (left + 30.0f) : (left + 11.0f);
+                        const float name_w = (identified ? 160.0f : 190.0f) - (critical ? 19.0f : 0.0f);
+                        text(entry.name, name_x, row + 3, name_w, 12.5f, ink, true);
+                        text(FormatSpeed(rate(entry)), left + 11, row + 21, 160, 12, accent);
                         const int id = 200 + int(m_kill_actions.size());
-                        if (identified) button(D2D1::RectF(edge - 51, row + 6, edge - 7, row + 34), id,
-                                               L"Close", ButtonStyle::Quiet, false, true, 11);
-                        m_kill_actions.push_back({id, {entry.name, entry.name, 0, false, L"", 0, entry.id}});
+                        if (identified) button(D2D1::RectF(edge - 37, row + 6, edge - 9, row + 34), id,
+                                               L"\u00D7", critical ? ButtonStyle::CloseCriticalBox : ButtonStyle::CloseBox,
+                                               false, true, 14.5f);
+                        m_kill_actions.push_back({id, {entry.name, entry.name, 0, false, L"", 0, entry.id, critical}});
                         ++count;
                     }
                 }
@@ -926,10 +1022,12 @@ void FlyoutWindow::Render() {
                     const auto& p = processes[i];
                     const float row = top + 28 + i * 40.0f;
                     if (i > 0) rule(28, kContentRight - 10, row);
-                    text(p.name, 29, row + 3, 252, 12.5f, ink, true);
+                    const bool critical = p.is_system || IsSystemCriticalProcess(p.name, {}, false);
+                    if (critical) draw_critical_mark(29.0f, row + 5.0f);
+                    text(p.name, critical ? 48.0f : 29.0f, row + 3, critical ? 225.0f : 244.0f, 12.5f, ink, true);
                     text(std::format(L"PID {}", p.pid), 29, row + 21, 185, 10.5f, muted);
-                    right(kind == 0 ? FormatPercent(p.cpu_percent) : FormatMemory(p.memory_bytes), 392, row + 9, 99, 12.5f, accent, true);
-                    endProcess(row + 5, {p.name, p.name, p.pid, false, L""});
+                    right(kind == 0 ? FormatPercent(p.cpu_percent) : format_mem_with_pct(p.memory_bytes), 406, row + 9, 126, 12.0f, accent, true);
+                    endProcess(row + 5, {p.name, p.name, p.pid, false, L"", 0, L"", critical});
                 }
                 if (processes.empty()) text(L"Waiting for running processes\u2026", 29, top + 47, 410, 13, muted);
             }
@@ -937,19 +1035,28 @@ void FlyoutWindow::Render() {
     } else if (m_page == 1) {
         auto processes = m_top_processes;
         std::sort(processes.begin(), processes.end(), [&](const auto& a, const auto& b) {
-            if (m_sort_memory && a.memory_bytes != b.memory_bytes) return a.memory_bytes > b.memory_bytes;
+            if (m_process_sort == ProcessSort::Memory && a.memory_bytes != b.memory_bytes) return a.memory_bytes > b.memory_bytes;
+            if (m_process_sort == ProcessSort::Gpu && a.gpu_percent != b.gpu_percent) return a.gpu_percent > b.gpu_percent;
             if (a.cpu_percent != b.cpu_percent) return a.cpu_percent > b.cpu_percent;
             if (a.memory_bytes != b.memory_bytes) return a.memory_bytes > b.memory_bytes;
+            if (a.gpu_percent != b.gpu_percent) return a.gpu_percent > b.gpu_percent;
             return a.pid < b.pid;
         });
+        const auto violet = D2D1::ColorF(0xC4A7FF);
         float y = viewportTop;
         for (const auto& p : processes) {
             if (y != viewportTop) rule(28, kContentRight - 10, y);
-            text(p.name, 28, y + 5, 206, 13, ink, true);
-            text(std::format(L"PID {}", p.pid), 28, y + 23, 206, 10.5f, muted);
-            right(FormatPercent(p.cpu_percent), 304, y + 12, 62, 12.5f, blue, true);
-            right(p.memory_bytes ? FormatMemory(p.memory_bytes) : L"\u2014", 392, y + 12, 80, 12.5f, ink);
-            endProcess(y + 8, {p.name, p.name, p.pid, false, L""});
+            const bool critical = p.is_system || IsSystemCriticalProcess(p.name, {}, false);
+            if (critical) draw_critical_mark(28.0f, y + 7.0f);
+            text(p.name, critical ? 47.0f : 28.0f, y + 5, critical ? 123.0f : 142.0f, 13, ink, true);
+            text(std::format(L"PID {}", p.pid), 28, y + 23, 142, 10.5f, muted);
+            right(FormatPercent(p.cpu_percent), 224, y + 12, 48, 12.5f,
+                  m_process_sort == ProcessSort::Cpu ? blue : ink, m_process_sort == ProcessSort::Cpu);
+            right(p.gpu_percent >= 0.05 ? FormatPercent(p.gpu_percent) : L"\u2014", 278, y + 12, 48, 12.5f,
+                  m_process_sort == ProcessSort::Gpu ? violet : muted, m_process_sort == ProcessSort::Gpu);
+            right(format_mem_with_pct(p.memory_bytes), 406, y + 12, 122, 12.0f,
+                  m_process_sort == ProcessSort::Memory ? mint : ink, m_process_sort == ProcessSort::Memory);
+            endProcess(y + 8, {p.name, p.name, p.pid, false, L"", 0, L"", critical});
             y += kProcessRowStep;
         }
         if (processes.empty()) text(L"Waiting for running processes\u2026", 28, y + 12, 410, 13, muted);
@@ -995,33 +1102,54 @@ void FlyoutWindow::Render() {
         m_controls.clear();
         m_renderer->FillRoundedRect(D2D1::RectF(0, 0, float(m_width), float(m_height)), 0, D2D1::ColorF(0x070D17, .88f));
         if (m_service_picker) {
-            surface(D2D1::RectF(20, 107, 460, 524));
-            text(L"Choose a service to stop", 34, 119, 411, 22, ink, true);
-            text(m_pending_kill.display_name, 34, 157, 411, 15, blue, true);
-            text(L"Select a service running in this host.", 34, 184, 411, 13, muted);
+            surface(D2D1::RectF(20, 96, 460, 534));
+            m_renderer->DrawRoundedRect(D2D1::RectF(20.5f, 96.5f, 459.5f, 533.5f), 9, D2D1::ColorF(0xD94B5E), 1.2f);
+            text(L"Choose a service to stop", 34, 108, 411, 21, D2D1::ColorF(0xFF8C96), true);
+            text(m_pending_kill.display_name, 34, 142, 411, 14.5f, blue, true);
+            text(L"Warning: Stopping Windows services can cause issues in your laptop.", 34, 168, 411, 12, D2D1::ColorF(0xFF9AA4), true);
             for (int i = 0; i < 4; ++i) {
                 const size_t index = m_service_page * 4 + i;
                 if (index >= m_service_options.size()) break;
                 const auto& option = m_service_options[index];
-                button(D2D1::RectF(34, 218 + i * 44.0f, 446, 256 + i * 44.0f), 60 + i, option.display_name, ButtonStyle::Filled);
+                button(D2D1::RectF(34, 206 + i * 44.0f, 446, 244 + i * 44.0f), 60 + i, option.display_name, ButtonStyle::Filled);
             }
             const int pages = (std::max)(1, int((m_service_options.size() + 3) / 4));
             button(D2D1::RectF(34, 405, 136, 441), 80, L"Previous", ButtonStyle::Quiet, false, m_service_page > 0);
             text(std::format(L"Page {} of {}", m_service_page + 1, pages), 205, 414, 94, 12, muted);
             button(D2D1::RectF(344, 405, 446, 441), 81, L"Next", ButtonStyle::Quiet, false, m_service_page + 1 < pages);
-            button(D2D1::RectF(324, 466, 446, 508), 51, L"Cancel", ButtonStyle::Quiet, true);
+            button(D2D1::RectF(324, 472, 446, 514), 51, L"Cancel", ButtonStyle::Quiet, true);
         } else {
-            const float top = (m_height - 230) / 2.0f;
-            surface(D2D1::RectF(26, top, 454, top + 230));
-            text(m_pending_kill.is_service ? L"Stop this service?" : L"Force close this app?", 42, top + 16, 396, 22, ink, true);
-            const auto& name = m_pending_kill.display_name.empty() ? m_pending_kill.name : m_pending_kill.display_name;
-            text(name, 42, top + 55, 396, 16, blue, true);
-            text(m_pending_targets.size() > 1 ? std::format(L"{} processes will close", m_pending_targets.size()) :
-                 m_pending_kill.is_service ? L"Service: " + m_pending_kill.service_name : std::format(L"PID {}", m_pending_kill.pid),
-                 42, top + 82, 396, 13, muted);
-            text(L"Unsaved work may be lost.", 42, top + 123, 396, 14, amber);
-            button(D2D1::RectF(196, top + 173, 316, top + 213), 50, m_pending_kill.is_service ? L"Stop service" : L"Force close", ButtonStyle::Destructive);
-            button(D2D1::RectF(324, top + 173, 438, top + 213), 51, L"Cancel", ButtonStyle::Quiet, true);
+            const bool critical_warn = m_pending_kill.is_critical || m_pending_kill.is_service ||
+                IsSystemCriticalProcess(m_pending_kill.name, m_pending_kill.executable_path, m_pending_kill.is_service);
+            if (critical_warn) {
+                const float top = (m_height - 260) / 2.0f;
+                surface(D2D1::RectF(26, top, 454, top + 260));
+                m_renderer->DrawRoundedRect(D2D1::RectF(26.5f, top + 0.5f, 453.5f, top + 259.5f), 9, D2D1::ColorF(0xFF5A6B), 1.5f);
+                text(L"Warning: Important system item", 42, top + 16, 396, 21, D2D1::ColorF(0xFF7A85), true);
+                const auto& name = m_pending_kill.display_name.empty() ? m_pending_kill.name : m_pending_kill.display_name;
+                text(name, 42, top + 52, 396, 15.5f, blue, true);
+                text(m_pending_targets.size() > 1 ? std::format(L"{} processes will close", m_pending_targets.size()) :
+                     m_pending_kill.is_service ? L"Service: " + m_pending_kill.service_name : std::format(L"PID {}", m_pending_kill.pid),
+                     42, top + 77, 396, 12.5f, muted);
+                surface(D2D1::RectF(42, top + 108, 438, top + 172), 0x3A1A23, 8);
+                m_renderer->DrawRoundedRect(D2D1::RectF(42.5f, top + 108.5f, 437.5f, top + 171.5f), 8, D2D1::ColorF(0xD94B5E), 1.0f);
+                text(L"Not recommended to close.", 54, top + 116, 372, 13, D2D1::ColorF(0xFF9AA4), true);
+                text(L"Closing this can make issues or crashes in your laptop.", 54, top + 139, 372, 12, D2D1::ColorF(0xFFD4D8));
+                button(D2D1::RectF(196, top + 196, 316, top + 236), 50, m_pending_kill.is_service ? L"Stop anyway" : L"Close anyway", ButtonStyle::Destructive);
+                button(D2D1::RectF(324, top + 196, 438, top + 236), 51, L"Cancel", ButtonStyle::Quiet, true);
+            } else {
+                const float top = (m_height - 230) / 2.0f;
+                surface(D2D1::RectF(26, top, 454, top + 230));
+                text(m_pending_kill.is_service ? L"Stop this service?" : L"Force close this app?", 42, top + 16, 396, 22, ink, true);
+                const auto& name = m_pending_kill.display_name.empty() ? m_pending_kill.name : m_pending_kill.display_name;
+                text(name, 42, top + 55, 396, 16, blue, true);
+                text(m_pending_targets.size() > 1 ? std::format(L"{} processes will close", m_pending_targets.size()) :
+                     m_pending_kill.is_service ? L"Service: " + m_pending_kill.service_name : std::format(L"PID {}", m_pending_kill.pid),
+                     42, top + 82, 396, 13, muted);
+                text(L"Unsaved work may be lost.", 42, top + 123, 396, 14, amber);
+                button(D2D1::RectF(196, top + 173, 316, top + 213), 50, m_pending_kill.is_service ? L"Stop service" : L"Force close", ButtonStyle::Destructive);
+                button(D2D1::RectF(324, top + 173, 438, top + 213), 51, L"Cancel", ButtonStyle::Quiet, true);
+            }
         }
     }
     target->SetTransform(D2D1::Matrix3x2F::Identity());

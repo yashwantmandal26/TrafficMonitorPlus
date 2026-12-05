@@ -8,6 +8,11 @@ class D2DRenderer;
 class Theme;
 struct Settings;
 
+struct HitItem {
+    DisplayItem item{};
+    D2D1_RECT_F rect{};
+};
+
 /// A prepared render item ready for drawing.
 struct RenderItem {
     DisplayItem   item{};
@@ -66,8 +71,14 @@ public:
     float RenderStacked(const std::vector<RenderItem>& items,float x,float y,float spacing,float row_height);
     float RenderAutoCompact(const std::vector<RenderItem>& items,float x,float y,float spacing,float available_height,float row_height);
 
+    const std::vector<HitItem>& GetHitItems() const { return m_hit_items; }
+    static std::optional<HitItem> HitTest(const std::vector<HitItem>& items, float dip_x, float dip_y);
+
 private:
+    float RenderHorizontalImpl(const std::vector<RenderItem>& items, float x, float y, float spacing, bool clear_hits);
+    float RenderStackedImpl(const std::vector<RenderItem>& items, float x, float y, float spacing, float row_height, bool clear_hits);
     void DrawItem(const RenderItem& item, float x, float y, float label_width);
+    std::vector<HitItem> m_hit_items;
     std::wstring m_family;
     float m_base_size = 13;
     bool m_bold = true;

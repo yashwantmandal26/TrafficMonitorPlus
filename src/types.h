@@ -1,4 +1,5 @@
 // TrafficMonitorPlus - Shared Types
+// Copyright (C) 2026 Yashwant Mandal
 // All subsystems reference these common types.
 #pragma once
 #include "pch.h"
@@ -128,6 +129,8 @@ struct ProcessInfo {
     double   cpu_percent = 0.0;
     double   bandwidth_bytes_per_sec = 0.0;
     uint64_t memory_bytes = 0;
+    double   gpu_percent = 0.0;
+    bool     is_system = false;
 };
 
 // ─── Thermal Color Breakpoints ─────────────────────────

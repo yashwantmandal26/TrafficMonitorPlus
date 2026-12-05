@@ -1,4 +1,5 @@
 // TrafficMonitorPlus - Interactive Quick Panel Dashboard Window
+// Copyright (C) 2026 Yashwant Mandal
 #pragma once
 #include "pch.h"
 #include "types.h"
@@ -29,6 +30,7 @@ struct KillTarget {
     std::wstring service_name;
     uint64_t created = 0;
     std::wstring executable_path;
+    bool is_critical = false;
 };
 
 class FlyoutWindow {
@@ -38,6 +40,7 @@ public:
 
     bool Init(HINSTANCE hInstance);
     void Show(POINT anchor, bool above_anchor = true);
+    void FocusMetric(DisplayItem item);
     void Hide();
     void Toggle(POINT anchor, bool above_anchor = true);
     bool IsVisible() const;
@@ -103,7 +106,9 @@ private:
     int m_height = 632;
     int m_hover = -1, m_focus = -1, m_page = 0, m_scroll = 0;
     int m_quick_filter = 0; // All, Network, CPU & RAM
-    bool m_sort_memory = false, m_pinned = false, m_has_data = false;
+    enum class ProcessSort { Cpu, Memory, Gpu };
+    ProcessSort m_process_sort = ProcessSort::Cpu;
+    bool m_pinned = false, m_has_data = false;
     bool m_tracking = false;
     bool m_scroll_dragging = false;
     float m_scroll_grab = 0;

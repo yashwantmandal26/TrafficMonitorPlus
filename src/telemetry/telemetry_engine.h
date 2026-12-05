@@ -27,6 +27,7 @@ public:
 
     // Thread-safe access to the latest telemetry snapshot
     TelemetryData GetLatestData() const;
+    std::map<DWORD, double> GetProcessGpuUsage() const { return m_hardware.GetProcessGpuUsage(); }
     std::wstring GetHardwareStatus() const { return m_hardware.GetStatus(); }
 
     // Filter which network adapter is monitored

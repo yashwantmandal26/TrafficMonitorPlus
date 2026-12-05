@@ -101,5 +101,20 @@ int main() {
     check_label(tmp::SelectGpuPrefix(dgpu, hybrid, true), L"dGPU:", "Hybrid active dGPU must show dGPU:");
     check_label(tmp::SelectGpuPrefix(L"", hybrid, true), L"GPU:", "Hybrid with no active engine must show GPU:");
     check_label(tmp::SelectGpuPrefix(dgpu, dgpu_only, true), L"dGPU:", "Dedicated-only device must show dGPU:");
+
+    // Per-process GPU utilization aggregation
+    const auto proc_gpu = tmp::AggregateProcessGpuUsage({
+        {L"pid_100_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 12.5},
+        {L"pid_100_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 18.0},
+        {L"pid_100_luid_0x0_0x1_phys_0_eng_1_engtype_Copy", 6.0},
+        {L"pid_200_luid_0x0_0x2_phys_0_eng_0_engtype_3D", 140.0},
+        {software, 50.0},
+        {L"pid_0_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 30.0},
+        {L"pid_4_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 30.0}
+    }, hardware);
+    if (proc_gpu.size() != 2 || proc_gpu.at(100) != 18.0 || proc_gpu.at(200) != 100.0) {
+        std::cerr << "AggregateProcessGpuUsage mismatch\n";
+        ++failed;
+    }
     return failed ? 1 : 0;
 }

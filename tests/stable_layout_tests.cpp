@@ -140,6 +140,19 @@ int main() {
         const auto width2=text.RenderTwoRows(second,0,0,8,20);
         renderer.EndDraw();
         if(width1!=width2)++failures;
+        const auto& hits = text.GetHitItems();
+        if (hits.size() != second.size()) {
+            std::cerr << "HitItems count mismatch\n";
+            ++failures;
+        } else {
+            const auto& first_hit = hits.front();
+            const auto probed = tmp::TextRenderer::HitTest(hits, (first_hit.rect.left + first_hit.rect.right) * 0.5f,
+                                                           (first_hit.rect.top + first_hit.rect.bottom) * 0.5f);
+            if (!probed.has_value() || probed->item != first_hit.item) {
+                std::cerr << "HitTest failed to locate rendered item\n";
+                ++failures;
+            }
+        }
         settings.items[tmp::DisplayItem::GpuUsage].font_size=18;
         settings.items[tmp::DisplayItem::GpuUsage].value_width=120;
         settings.items[tmp::DisplayItem::CpuUsage].show_unit=false;

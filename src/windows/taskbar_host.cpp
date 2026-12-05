@@ -1,4 +1,5 @@
 // TrafficMonitorPlus - Taskbar Embedded Window Host Implementation
+// Copyright (C) 2026 Yashwant Mandal
 #include "pch.h"
 #include "windows/taskbar_host.h"
 #include "windows/taskbar_visibility.h"
@@ -291,8 +292,17 @@ void TaskbarHost::Destroy() {
 void TaskbarHost::SetUsageTooltipEnabled(bool enabled) {
     tooltip_enabled_ = enabled;
     if(!tooltip_)return;
-    if(!enabled)SendMessageW(tooltip_,TTM_POP,0,0);
-    SendMessageW(tooltip_,TTM_ACTIVATE,enabled,0);
+    const bool active = enabled && !custom_hover_enabled_;
+    if(!active)SendMessageW(tooltip_,TTM_POP,0,0);
+    SendMessageW(tooltip_,TTM_ACTIVATE,active,0);
+}
+
+void TaskbarHost::SetCustomHoverEnabled(bool enabled) {
+    custom_hover_enabled_ = enabled;
+    if (!tooltip_) return;
+    const bool active = tooltip_enabled_ && !custom_hover_enabled_;
+    if (!active) SendMessageW(tooltip_, TTM_POP, 0, 0);
+    SendMessageW(tooltip_, TTM_ACTIVATE, active, 0);
 }
 
 void TaskbarHost::SetUsageTooltip(const std::wstring& text) {
@@ -671,9 +681,29 @@ LRESULT CALLBACK TaskbarHost::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             // Explorer must not activate/raise its taskbar before our callback.
             return MA_NOACTIVATE;
 
+        case WM_MOUSEMOVE: {
+            if (self->on_hover_move && (hwnd == self->input_hwnd_ || hwnd == self->hwnd_)) {
+                if (!self->tracking_hover_) {
+                    TRACKMOUSEEVENT tme{ sizeof(tme), TME_LEAVE, hwnd, 0 };
+                    TrackMouseEvent(&tme);
+                    self->tracking_hover_ = true;
+                }
+                self->on_hover_move({ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) });
+            }
+            return 0;
+        }
+
+        case WM_MOUSELEAVE:
+            self->tracking_hover_ = false;
+            if (self->on_hover_leave) self->on_hover_leave();
+            return 0;
+
         case WM_LBUTTONUP: {
             if (self->tooltip_) SendMessageW(self->tooltip_, TTM_POP, 0, 0);
-            if (self->on_click) {
+            if (self->on_hover_leave) self->on_hover_leave();
+            if (self->on_click_at) {
+                self->on_click_at({ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) });
+            } else if (self->on_click) {
                 self->on_click();
             }
             return 0;
@@ -682,6 +712,7 @@ LRESULT CALLBACK TaskbarHost::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         case WM_CONTEXTMENU:
         case WM_RBUTTONUP: {
             if (self->tooltip_) SendMessageW(self->tooltip_,TTM_POP,0,0);
+            if (self->on_hover_leave) self->on_hover_leave();
             if (self->on_right_click) {
                 self->on_right_click();
             }

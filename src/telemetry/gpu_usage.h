@@ -73,4 +73,42 @@ inline double AggregateGpuEngines(const std::vector<std::pair<std::wstring, doub
     if (busiest < 0.0) return -1.0;
     return std::clamp(busiest, 0.0, 100.0);
 }
+
+// Aggregate per-PID GPU utilization on hardware adapters (busiest physical engine per PID).
+inline std::map<unsigned long, double> AggregateProcessGpuUsage(
+    const std::vector<std::pair<std::wstring, double>>& samples,
+    const std::map<std::wstring, unsigned>& hardware_adapters) {
+    std::map<std::wstring, double> unique_samples;
+    for (const auto& [name, value] : samples) {
+        if (!name.starts_with(L"pid_")) continue;
+        const auto luid = name.find(L"_luid_");
+        const auto engine = name.find(L"_eng_", luid);
+        const auto type = name.find(L"_engtype_", engine);
+        if (luid == std::wstring::npos || engine == std::wstring::npos ||
+            type == std::wstring::npos || !std::isfinite(value) || value < 0.0) continue;
+        if (!hardware_adapters.contains(GpuAdapterKey(name.substr(luid + 1)))) continue;
+        auto [it, added] = unique_samples.emplace(name, value);
+        if (!added) it->second = (std::max)(it->second, value);
+    }
+
+    std::map<std::pair<unsigned long, std::wstring>, double> per_pid_engine;
+    for (const auto& [name, value] : unique_samples) {
+        const auto luid = name.find(L"_luid_");
+        if (luid == std::wstring::npos || luid <= 4) continue;
+        unsigned long pid = 0;
+        if (std::swscanf(name.c_str(), L"pid_%lu_", &pid) != 1 || pid == 0 || pid == 4) continue;
+        const auto type = name.find(L"_engtype_", luid);
+        if (type == std::wstring::npos) continue;
+        const std::wstring engine = name.substr(luid + 1, type - (luid + 1));
+        per_pid_engine[{pid, engine}] += value;
+    }
+
+    std::map<unsigned long, double> result;
+    for (const auto& [key, value] : per_pid_engine) {
+        const double clamped = std::clamp(value, 0.0, 100.0);
+        auto [it, added] = result.emplace(key.first, clamped);
+        if (!added) it->second = (std::max)(it->second, clamped);
+    }
+    return result;
+}
 }

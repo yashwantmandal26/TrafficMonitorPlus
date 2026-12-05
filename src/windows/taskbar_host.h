@@ -1,4 +1,5 @@
 // TrafficMonitorPlus - Taskbar Embedded Window Host
+// Copyright (C) 2026 Yashwant Mandal
 #pragma once
 #include "pch.h"
 
@@ -28,6 +29,7 @@ public:
     }
     void SetUsageTooltip(const std::wstring& text);
     void SetUsageTooltipEnabled(bool enabled);
+    void SetCustomHoverEnabled(bool enabled);
     void SetHideOnFullscreen(bool hide) { hide_on_fullscreen_ = hide; }
 
     HWND GetHwnd() const { return hwnd_; }
@@ -42,7 +44,10 @@ public:
     // Callbacks set by the main application.
     std::function<void(HWND, HDC)> on_paint;
     std::function<void()>          on_click;
+    std::function<void(POINT)>     on_click_at;
     std::function<void()>          on_right_click;
+    std::function<void(POINT)>     on_hover_move;
+    std::function<void()>          on_hover_leave;
 
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -70,6 +75,8 @@ private:
     UINT      tooltip_dpi_ = 0;
     std::wstring tooltip_text_;
     bool tooltip_enabled_ = true;
+    bool custom_hover_enabled_ = false;
+    bool tracking_hover_ = false;
     HINSTANCE hinstance_      = nullptr;
     ATOM      wnd_class_atom_ = 0;
     bool      hide_on_fullscreen_ = true;

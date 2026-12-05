@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "telemetry/process_monitor.h"
+#include "telemetry/system_process_guard.h"
 #include <cassert>
 #include <iostream>
 #include <vector>
@@ -151,6 +152,13 @@ int main() {
     TestStrictWeakOrderingProperties();
     TestTieBreaking();
     TestLargeCollectionSort();
+    assert(IsSystemCriticalProcess(L"svchost.exe", {}, false));
+    assert(IsSystemCriticalProcess(L"Memory Compression", {}, false));
+    assert(IsSystemCriticalProcess(L"explorer.exe", {}, false));
+    assert(IsSystemCriticalProcess(L"customsvc.exe", L"C:\\Windows\\System32\\customsvc.exe", false));
+    assert(IsSystemCriticalProcess(L"myservice", {}, true));
+    assert(!IsSystemCriticalProcess(L"chrome.exe", L"C:\\Program Files\\Google\\Chrome\\chrome.exe", false));
+    assert(!IsSystemCriticalProcess(L"notepad.exe", L"C:\\Windows\\System32\\notepad.exe", false));
     std::cout << "\nAll process sorting tests passed successfully!\n";
     return 0;
 }

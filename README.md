@@ -68,6 +68,11 @@ GitHub Actions builds on `windows-2022`, runs deterministic tests and smoke-test
 
 [Version 2.0.0 release notes and limitations](docs/RELEASE_2.0.0.md). This release has not been certified across every Windows/hardware combination. The most recent local full test run passed 18/19; the separate taskbar/fullscreen interaction fixture failed. New network close/cancel and PID identity tests passed using only test-owned child processes.
 
-[Project license](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Bundled dependency licenses](licenses/).
+[Project license](LICENSE) · [Copyright notice](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Bundled dependency licenses](licenses/).
 
 Version 2 replaces the older public 1.x implementation. Previous Git history and earlier releases are retained.
+
+## Author & Copyright
+
+Developed and maintained by **Yashwant Mandal**.  
+`Copyright © 2026 Yashwant Mandal` — see [COPYRIGHT.md](COPYRIGHT.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

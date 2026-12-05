@@ -283,6 +283,7 @@ if(BUILD_TESTING)
         src/rendering/dpi_helper.cpp
         src/windows/settings_window.cpp
         src/windows/flyout_window.cpp
+        src/windows/usage_hover_card.cpp
         src/windows/tray_icon.cpp
         src/utils/string_utils.cpp
         src/telemetry/process_monitor.cpp

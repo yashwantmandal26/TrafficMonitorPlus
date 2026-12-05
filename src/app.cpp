@@ -1,4 +1,5 @@
 ﻿// TrafficMonitorPlus - Application Controller Implementation
+// Copyright (C) 2026 Yashwant Mandal
 #include "pch.h"
 #include "app.h"
 #include "config/cli_parser.h"
@@ -194,24 +195,7 @@ bool App::Init(HINSTANCE hInstance) {
                                     static_cast<float>(m_settings->font_size),
                                     m_settings->font_bold);
 
-        m_taskbar->on_paint = [this](HWND h, HDC) { RenderTaskbar(h); };
-        m_taskbar->on_click = [this]() {
-            if (!m_taskbar || !m_flyout) return;
-            RECT rc{};
-            GetWindowRect(m_taskbar->GetHwnd(), &rc);
-            POINT anchor{ (rc.left + rc.right) / 2, rc.top };
-            if (m_process_monitor) {
-                m_process_monitor->Poll();
-                if (m_telemetry) {
-                    m_flyout->UpdateData(m_telemetry->GetLatestData(), m_process_monitor->GetProcesses(), m_telemetry->GetLocalIP());
-                }
-            }
-            if (m_flyout->network_usage_provider) {
-                m_flyout->UpdateNetworkReport(m_flyout->network_usage_provider(false));
-            }
-            m_flyout->Show(anchor, true);
-        };
-        m_taskbar->on_right_click = [this]() { ShowTrayMenu(); };
+        BindTaskbarCallbacks();
         m_taskbar->Show();
     }
 
@@ -228,10 +212,12 @@ bool App::Init(HINSTANCE hInstance) {
     m_live_network->LoadHistory(GetConfigPath().parent_path() / L"live-app-usage.json");
     m_live_network->Start();
 
-    // Initialize Interactive Flyout Dashboard
+    // Initialize Interactive Flyout Dashboard & Compact Usage Hover Card
+    m_usage_hover_card = std::make_unique<UsageHoverCard>();
+    m_usage_hover_card->Init(m_hInstance);
     m_flyout = std::make_unique<FlyoutWindow>();
-    m_flyout->on_dismissed=[this](){if(m_taskbar){m_taskbar->SetUsageTooltipEnabled(true);m_taskbar->RestoreAfterPopup();}};
-    m_flyout->on_shown=[this](){if(m_taskbar)m_taskbar->SetUsageTooltipEnabled(false);};
+    m_flyout->on_dismissed=[this](){m_last_clicked_item.reset();if(m_taskbar){m_taskbar->SetUsageTooltipEnabled(true);m_taskbar->RestoreAfterPopup();}};
+    m_flyout->on_shown=[this](){HandleTaskbarHoverLeave();if(m_taskbar)m_taskbar->SetUsageTooltipEnabled(false);};
     m_flyout->on_retry_live_network=[this](){if(m_live_network&&m_live_network->Snapshot().state!=LiveNetworkState::Live){m_live_network->Stop();m_live_network->Poll(true);m_live_network->Start();}};
     m_flyout->Init(m_hInstance);
     m_flyout->on_copy_ip = [this]() {
@@ -462,6 +448,16 @@ LRESULT CALLBACK App::MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 app.OnTimer();
                 return 0;
             }
+            if (wParam == HOVER_TIMER_ID) {
+                KillTimer(hwnd, HOVER_TIMER_ID);
+                if (!app.m_shutting_down.load() && app.m_hover_pending && app.m_usage_hover_card &&
+                    !app.m_menu_open && !(app.m_flyout && app.m_flyout->IsVisible())) {
+                    app.m_hover_pending = false;
+                    if (app.m_telemetry) app.UpdateTaskbarTooltip(app.m_telemetry->GetLatestData());
+                    app.m_usage_hover_card->ShowAt(app.m_hover_anchor, app.m_hover_above);
+                }
+                return 0;
+            }
             break;
 
         case WM_TMP_TRAYICON:
@@ -546,6 +542,9 @@ void App::Shutdown() {
         KillTimer(m_hMsgWnd, m_timer_id);
         m_timer_id = 0;
     }
+    if (m_hMsgWnd) {
+        KillTimer(m_hMsgWnd, HOVER_TIMER_ID);
+    }
 
     if (m_hMsgWnd) {
         UnregisterHotKey(m_hMsgWnd, HOTKEY_ID);
@@ -556,6 +555,7 @@ void App::Shutdown() {
     }
 
     m_settings_window.reset();
+    m_usage_hover_card.reset();
     m_flyout.reset();
     if(m_live_network){m_live_network->Stop();m_live_network->Poll(true);m_live_network->SaveHistory(GetConfigPath().parent_path()/L"live-app-usage.json");m_live_network.reset();}
     m_process_monitor.reset();
@@ -740,8 +740,12 @@ void App::OnTimer() {
     }
 
     if(m_live_network){m_live_network->Poll();if(m_flyout)m_flyout->UpdateLiveNetwork(m_live_network->Snapshot());}
-    if (m_process_monitor && m_flyout && m_flyout->IsVisible()) {
-        m_process_monitor->Poll();
+    if (m_process_monitor) {
+        const auto now_proc = std::chrono::steady_clock::now();
+        if ((m_flyout && m_flyout->IsVisible()) || now_proc - m_last_bg_process_poll >= std::chrono::seconds(3)) {
+            m_last_bg_process_poll = now_proc;
+            m_process_monitor->Poll();
+        }
     }
     if (m_settings_window) m_settings_window->RefreshReadouts();
 
@@ -781,7 +785,7 @@ void App::OnTimer() {
     if (m_flyout && m_telemetry) {
         m_flyout->UpdateData(
             m_telemetry->GetLatestData(),
-            m_process_monitor ? m_process_monitor->GetProcesses() : std::vector<ProcessInfo>{},
+            BuildProcessSnapshot(),
             m_telemetry->GetLocalIP()
         );
     }
@@ -801,24 +805,18 @@ void App::OnTimer() {
     }
 }
 
-void App::UpdateTaskbarTooltip(const TelemetryData& data) {
+void App::UpdateTaskbarTooltip(const TelemetryData&) {
     if (!m_taskbar || !m_settings) return;
     const auto date = UsageHistory::LocalDate();
-    auto tip = UsageTooltip(GetUsageSnapshot(), m_usage.Day(date), Utf8ToWide(date));
-    const auto append_temperature = [&](const wchar_t* device, double raw, const TemperatureSummary& summary) {
-        const double effective = EffectiveTemperature(raw, summary);
-        const double display = effective >= 0.0 ? std::round(effective) : effective;
-        tip += std::format(L"\n\n{} now {}   |   30s peak {}", device, FormatTemperature(display),
-                           FormatTemperature(summary.peak_celsius));
-        if (!summary.sensor.empty()) tip += L"\n" + summary.sensor;
-    };
-    if (m_settings->items.at(DisplayItem::CpuTemp).enabled) {
-        append_temperature(L"CPU", data.cpu_temp_celsius, data.cpu_temperature_summary);
-    }
-    if (m_settings->items.at(DisplayItem::GpuTemp).enabled) {
-        append_temperature(L"GPU", data.gpu_temp_celsius, data.gpu_temperature_summary);
-    }
+    const auto date_w = Utf8ToWide(date);
+    const auto snap = GetUsageSnapshot();
+    const auto fallback = m_usage.Day(date);
+    const auto tip = UsageTooltip(snap, fallback, date_w);
     m_taskbar->SetUsageTooltip(tip);
+    if (m_usage_hover_card) {
+        const bool use_native = PreferWindowsUsage(snap.has_today && snap.query_date == date_w, snap.today, fallback);
+        m_usage_hover_card->UpdateUsage(date_w, use_native ? snap.today : fallback);
+    }
 }
 
 void App::UpdateTrayTooltip() {
@@ -919,6 +917,7 @@ void App::RenderTaskbar(HWND hwnd) {
         );
     }
 
+    m_taskbar_hit_items = m_text_renderer->GetHitItems();
     m_taskbar_renderer->EndDraw();
 
     // Value slots already include glyph padding. Keep just two DIPs at each edge
@@ -935,10 +934,100 @@ void App::RenderTaskbar(HWND hwnd) {
 void App::ShowTrayMenu() {
     if (!m_tray || !m_settings || m_menu_open) return;
 
+    HandleTaskbarHoverLeave();
     const HWND owner = m_taskbar && m_taskbar->IsVisible() ? m_taskbar->GetHwnd() : m_hMsgWnd;
     m_menu_open = true;
     m_tray->ShowContextMenu(owner,m_settings->items);
     m_menu_open = false;
+}
+
+std::vector<ProcessInfo> App::BuildProcessSnapshot() const {
+    if (!m_process_monitor) return {};
+    auto procs = m_process_monitor->GetProcesses();
+    if (m_telemetry) {
+        const auto gpu_map = m_telemetry->GetProcessGpuUsage();
+        for (auto& p : procs) {
+            if (auto it = gpu_map.find(p.pid); it != gpu_map.end()) {
+                p.gpu_percent = it->second;
+            }
+        }
+    }
+    return procs;
+}
+
+void App::BindTaskbarCallbacks() {
+    if (!m_taskbar) return;
+    m_taskbar->SetCustomHoverEnabled(true);
+    m_taskbar->on_paint = [this](HWND h, HDC) { RenderTaskbar(h); };
+    m_taskbar->on_hover_move = [this](POINT client_px) { HandleTaskbarHoverMove(client_px); };
+    m_taskbar->on_hover_leave = [this]() { HandleTaskbarHoverLeave(); };
+    m_taskbar->on_click_at = [this](POINT client_px) { HandleTaskbarClickAt(client_px); };
+    m_taskbar->on_right_click = [this]() { ShowTrayMenu(); };
+}
+
+void App::HandleTaskbarHoverMove(POINT client_px) {
+    if (!m_taskbar || m_menu_open || (m_flyout && m_flyout->IsVisible())) {
+        HandleTaskbarHoverLeave();
+        return;
+    }
+    RECT rc{};
+    GetWindowRect(m_taskbar->GetHwnd(), &rc);
+    const bool above = rc.top > 120;
+    const POINT anchor{ rc.left + client_px.x, above ? rc.top : rc.bottom };
+
+    if (m_usage_hover_card && m_usage_hover_card->IsVisible()) return;
+    if (!m_hover_pending && m_hMsgWnd) {
+        m_hover_pending = true;
+        m_hover_anchor = anchor;
+        m_hover_above = above;
+        SetTimer(m_hMsgWnd, HOVER_TIMER_ID, 220, nullptr);
+    } else {
+        m_hover_anchor = anchor;
+        m_hover_above = above;
+    }
+}
+
+void App::HandleTaskbarHoverLeave() {
+    m_hover_pending = false;
+    if (m_hMsgWnd) KillTimer(m_hMsgWnd, HOVER_TIMER_ID);
+    if (m_usage_hover_card) m_usage_hover_card->Hide();
+}
+
+void App::HandleTaskbarClickAt(POINT client_px) {
+    HandleTaskbarHoverLeave();
+    if (!m_taskbar || !m_flyout) return;
+
+    const float scale = (std::max)(0.5f, DpiHelper::GetScaleFactor(m_taskbar->GetHwnd()));
+    const float dip_x = static_cast<float>(client_px.x) / scale;
+    const float dip_y = static_cast<float>(client_px.y) / scale;
+    const auto hit = TextRenderer::HitTest(m_taskbar_hit_items, dip_x, dip_y);
+    const DisplayItem clicked_item = hit.has_value() ? hit->item : DisplayItem::_Count;
+
+    if (m_flyout->IsVisible() && m_last_clicked_item.has_value() && *m_last_clicked_item == clicked_item) {
+        m_flyout->Hide();
+        return;
+    }
+
+    RECT rc{};
+    GetWindowRect(m_taskbar->GetHwnd(), &rc);
+    const bool above = rc.top > 120;
+    POINT anchor{ (rc.left + rc.right) / 2, above ? rc.top : rc.bottom };
+
+    if (m_process_monitor) {
+        m_process_monitor->Poll();
+    }
+    if (m_telemetry) {
+        m_flyout->UpdateData(m_telemetry->GetLatestData(), BuildProcessSnapshot(), m_telemetry->GetLocalIP());
+    }
+    if (m_flyout->network_usage_provider) {
+        m_flyout->UpdateNetworkReport(m_flyout->network_usage_provider(false));
+    }
+    if (m_live_network) {
+        m_flyout->UpdateLiveNetwork(m_live_network->Snapshot());
+    }
+    m_flyout->FocusMetric(clicked_item);
+    m_last_clicked_item = clicked_item;
+    m_flyout->Show(anchor, above);
 }
 
 void App::PreviewLayout(const Settings* draft) {
@@ -997,24 +1086,7 @@ void App::OnMenuCommand(UINT cmd_id) {
                     m_taskbar_renderer->SetFont(m_settings->font_family,
                                                 static_cast<float>(m_settings->font_size),
                                                 m_settings->font_bold);
-                    m_taskbar->on_paint = [this](HWND h, HDC) { RenderTaskbar(h); };
-                    m_taskbar->on_click = [this]() {
-                        if (!m_taskbar || !m_flyout) return;
-                        RECT rc{};
-                        GetWindowRect(m_taskbar->GetHwnd(), &rc);
-                        POINT anchor{ (rc.left + rc.right) / 2, rc.top };
-                        if (m_process_monitor) {
-                            m_process_monitor->Poll();
-                            if (m_telemetry) {
-                                m_flyout->UpdateData(m_telemetry->GetLatestData(), m_process_monitor->GetProcesses(), m_telemetry->GetLocalIP());
-                            }
-                        }
-                        if (m_flyout->network_usage_provider) {
-                            m_flyout->UpdateNetworkReport(m_flyout->network_usage_provider(false));
-                        }
-                        m_flyout->Show(anchor, true);
-                    };
-                    m_taskbar->on_right_click = [this]() { ShowTrayMenu(); };
+                    BindTaskbarCallbacks();
                 }
                 m_taskbar->Show();
                 m_taskbar->UpdatePosition();

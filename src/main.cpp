@@ -1,4 +1,5 @@
 // TrafficMonitorPlus - Application Entry Point
+// Copyright (C) 2026 Yashwant Mandal
 #include "pch.h"
 #include "app.h"
 #include "config/cli_parser.h"

@@ -1,4 +1,6 @@
-﻿#include "windows/settings_window.h"
+﻿// TrafficMonitorPlus - Settings Hub Window Implementation
+// Copyright (C) 2026 Yashwant Mandal
+#include "windows/settings_window.h"
 #include "utils/string_utils.h"
 #include <commdlg.h>
 #include <algorithm>
@@ -687,6 +689,7 @@ void SettingsWindow::Render(){
         Section(310,112,L"Application updates");
         Toggle(355,L"Check for updates",L"Check for a new version when the app starts.",m_draft.check_updates,226,550);
         Text(L"Sensor refresh frequency is in Performance & sensors.",226,451,550,11,false,RGBF(0x91A0B9));
+        Text(L"TrafficMonitorPlus v2.0.2  \u00B7  Copyright \u00A9 2026 Yashwant Mandal",226,486,550,11,false,RGBF(0xA6C2FF));
     }else if(m_page==7){
         Section(110,108,L"Notifications");
         Toggle(154,L"Usage alerts",L"Notify when CPU, memory or temperature stays high.",m_draft.notifications_enabled,226,550);

@@ -1,6 +1,7 @@
 // TrafficMonitorPlus - Process Monitor Implementation
 #include "pch.h"
 #include "telemetry/process_monitor.h"
+#include "telemetry/system_process_guard.h"
 
 namespace tmp {
 
@@ -106,6 +107,11 @@ std::vector<ProcessInfo> ProcessMonitor::SampleProcesses() {
                             pi.memory_bytes = pmc.WorkingSetSize;
                         }
                         if (pi.cpu_percent > 0.1 || pi.memory_bytes > 15 * 1024 * 1024) {
+                            wchar_t exe_path[1024]{};
+                            DWORD exe_len = _countof(exe_path);
+                            const std::wstring_view path_view = QueryFullProcessImageNameW(hProcess, 0, exe_path, &exe_len)
+                                ? std::wstring_view(exe_path, exe_len) : std::wstring_view{};
+                            pi.is_system = IsSystemCriticalProcess(pi.name, path_view, false);
                             current_list.push_back(std::move(pi));
                         }
                     }
@@ -130,6 +136,11 @@ std::vector<ProcessInfo> ProcessMonitor::SampleProcesses() {
                         pi.memory_bytes = pmc.WorkingSetSize;
                     }
                     if (pi.memory_bytes > 20 * 1024 * 1024) {
+                        wchar_t exe_path[1024]{};
+                        DWORD exe_len = _countof(exe_path);
+                        const std::wstring_view path_view = QueryFullProcessImageNameW(hProcess, 0, exe_path, &exe_len)
+                            ? std::wstring_view(exe_path, exe_len) : std::wstring_view{};
+                        pi.is_system = IsSystemCriticalProcess(pi.name, path_view, false);
                         current_list.push_back(std::move(pi));
                     }
                 }

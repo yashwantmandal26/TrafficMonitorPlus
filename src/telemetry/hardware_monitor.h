@@ -39,6 +39,11 @@ public:
         return {m_published_cpu,m_published_gpu,m_published_usage,m_published_prefix,
                 m_published_cpu_temperature_summary,m_published_gpu_temperature_summary};
     }
+    std::map<DWORD, double> GetProcessGpuUsage() const {
+        std::lock_guard lock(m_snapshot_mutex);
+        if(!m_ready||std::chrono::steady_clock::now()-m_published_at>std::chrono::milliseconds((std::max)(3000,m_interval_ms.load()*3)))return {};
+        return m_published_process_gpu;
+    }
 
     bool IsAvailable() const { std::lock_guard lock(m_snapshot_mutex); return m_published_available; }
     std::wstring GetStatus() const;
@@ -65,6 +70,8 @@ private:
     std::wstring m_published_prefix=L"GPU:", m_published_status=L"Sensors are initializing in the background...";
     TemperatureHistory m_cpu_temperature_history, m_gpu_temperature_history;
     TemperatureSummary m_published_cpu_temperature_summary, m_published_gpu_temperature_summary;
+    std::map<DWORD, double> m_process_gpu;
+    std::map<DWORD, double> m_published_process_gpu;
     bool TryInitOpenHardware();
     bool TryInitNvApi();
     void PollNvApi();

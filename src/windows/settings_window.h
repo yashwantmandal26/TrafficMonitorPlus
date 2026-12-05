@@ -1,4 +1,6 @@
-﻿#pragma once
+﻿// TrafficMonitorPlus - Settings Hub Window
+// Copyright (C) 2026 Yashwant Mandal
+#pragma once
 #include "pch.h"
 #include "types.h"
 #include "config/settings.h"

@@ -44,7 +44,7 @@ int main(int argc,char** argv){
         w.storage_provider=[&](){++reads;std::vector<tmp::DiskInfo> disks;for(int i=0;i<7;++i){tmp::DiskInfo d{};d.letter=L'C'+i;d.label=L"Long volume label for clipping";d.total=1000000000;d.free=100000000;d.used_pct=90;disks.push_back(d);}return disks;};
         tmp::TelemetryData data{};data.cpu_usage_percent=32;data.ram_usage_percent=50;data.timestamp=std::chrono::steady_clock::now();
         std::vector<tmp::ProcessInfo> processes;
-        for(int i=0;i<19;++i){tmp::ProcessInfo p{};p.pid=100+i;p.name=L"Process.exe";p.cpu_percent=19-i;p.memory_bytes=i*1000000;processes.push_back(p);}
+        for(int i=0;i<19;++i){tmp::ProcessInfo p{};p.pid=100+i;p.name=L"Process.exe";p.cpu_percent=19-i;p.memory_bytes=i*1000000;p.gpu_percent=(i==5)?85.0:1.0;processes.push_back(p);}
         w.UpdateData(data,processes,L"192.168.1.2");pump(40);check(reads==0,"hidden updates must not read storage");
         w.Show({500,800},true);UpdateWindow(w.GetHwnd());
         auto click=[&](int id){auto b=tmp::FlyoutWindowTestAccess::rect(w,id);RECT r{};GetClientRect(w.GetHwnd(),&r);const float s=(std::min)(r.right/float(w.GetWidth()),r.bottom/float(w.GetHeight()));SendMessageW(w.GetHwnd(),WM_LBUTTONUP,0,MAKELPARAM(int((b.left+b.right)*s/2),int((b.top+b.bottom)*s/2)));UpdateWindow(w.GetHwnd());check(tmp::FlyoutWindowTestAccess::fits(w),"controls must fit without overlap");};
@@ -81,7 +81,31 @@ int main(int argc,char** argv){
         check(!tmp::FlyoutWindowTestAccess::has(w,0),"modal removes background targets");
         SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_RETURN,0);UpdateWindow(w.GetHwnd());check(!w.IsConfirmingKill(),"Enter defaults to Cancel");
         click(200);click(51);
+        // Critical system process opens warning confirmation without overlap and keeps Cancel default.
+        {
+            auto sys_procs = processes;
+            sys_procs[0].name = L"dwm.exe";
+            sys_procs[0].is_system = true;
+            sys_procs[0].cpu_percent = 99.0;
+            w.UpdateData(data, sys_procs, L"192.168.1.2");
+            UpdateWindow(w.GetHwnd());
+            click(200);
+            check(w.IsConfirmingKill() && w.GetPendingKill().is_critical, "critical system process sets warning state");
+            check(tmp::FlyoutWindowTestAccess::fits(w), "critical warning modal controls fit");
+            SendMessageW(w.GetHwnd(), WM_KEYDOWN, VK_RETURN, 0);
+            UpdateWindow(w.GetHwnd());
+            check(!w.IsConfirmingKill(), "critical warning Enter still defaults to Cancel");
+            w.UpdateData(data, processes, L"192.168.1.2");
+            UpdateWindow(w.GetHwnd());
+        }
         click(5);click(10);check(tmp::FlyoutWindowTestAccess::firstPid(w)==118,"memory sort uses all processes");
+        click(16);check(tmp::FlyoutWindowTestAccess::firstPid(w)==105,"gpu sort ranks highest gpu process first");
+        click(33);check(tmp::FlyoutWindowTestAccess::firstPid(w)==118,"summary memory card jumps to memory sort");
+        click(32);check(tmp::FlyoutWindowTestAccess::firstPid(w)==100,"summary CPU card jumps to CPU sort");
+        w.FocusMetric(tmp::DisplayItem::RamUsage);UpdateWindow(w.GetHwnd());check(tmp::FlyoutWindowTestAccess::firstPid(w)==118,"FocusMetric(RamUsage) opens memory-sorted processes");
+        w.FocusMetric(tmp::DisplayItem::GpuUsage);UpdateWindow(w.GetHwnd());check(tmp::FlyoutWindowTestAccess::firstPid(w)==105,"FocusMetric(GpuUsage) opens gpu-sorted processes");
+        w.FocusMetric(tmp::DisplayItem::CpuUsage);UpdateWindow(w.GetHwnd());check(tmp::FlyoutWindowTestAccess::firstPid(w)==100,"FocusMetric(CpuUsage) opens cpu-sorted processes");
+        click(5);click(10);
         const auto sortAtTop=tmp::FlyoutWindowTestAccess::rect(w,10);
         const int topOffset=tmp::FlyoutWindowTestAccess::page(w);
         SendMessageW(w.GetHwnd(),WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);UpdateWindow(w.GetHwnd());

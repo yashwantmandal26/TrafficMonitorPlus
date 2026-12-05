@@ -123,6 +123,7 @@ void HardwareMonitor::Publish() {
         m_published_gpu_temperature_summary = m_gpu_temperature_history.Record(
             m_published_at, m_gpu_temp, m_gpu_temperature_source, m_gpu_temperature_id);
         m_published_status=BuildStatus(); m_ready=true;
+        m_published_process_gpu = m_process_gpu;
     }
     m_ready_cv.notify_all();
 }
@@ -208,7 +209,7 @@ void HardwareMonitor::PollPdhGpu() {
         m_gpu_retry = now;
         if (!InitPdhGpu()) return;
     }
-    if (PdhCollectQueryData(m_gpu_query) != ERROR_SUCCESS) {
+    if (PdhCollectQueryData(m_gpu_query) != ERROR_SUCCESS) { m_process_gpu.clear();
         PdhCloseQuery(m_gpu_query);
         m_gpu_query = nullptr;
         return;
@@ -216,7 +217,7 @@ void HardwareMonitor::PollPdhGpu() {
     DWORD bytes = 0, count = 0;
     auto status = PdhGetFormattedCounterArrayW(m_gpu_counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100,
         &bytes, &count, nullptr);
-    if (status != PDH_MORE_DATA || bytes == 0) return;
+    if (status != PDH_MORE_DATA || bytes == 0) { m_process_gpu.clear(); return; }
     std::vector<BYTE> buffer(bytes);
     auto items = reinterpret_cast<PDH_FMT_COUNTERVALUE_ITEM_W*>(buffer.data());
     status = PdhGetFormattedCounterArrayW(m_gpu_counter, PDH_FMT_DOUBLE | PDH_FMT_NOCAP100,
@@ -228,6 +229,7 @@ void HardwareMonitor::PollPdhGpu() {
             items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA))
             samples.emplace_back(items[i].szName, items[i].FmtValue.doubleValue);
     }
+    m_process_gpu = AggregateProcessGpuUsage(samples, m_gpu_vendors);
     std::wstring selected_engine;
     const auto usage = AggregateGpuEngines(samples, m_gpu_vendors, &selected_engine, m_active_gpu_engine);
     if (usage >= 0) {
