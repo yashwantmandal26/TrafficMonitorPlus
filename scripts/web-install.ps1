@@ -71,8 +71,13 @@ try {
         $programFiles = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
         $installedExe = Join-Path $programFiles 'TrafficMonitorPlus\TrafficMonitorPlus.exe'
         if (Test-Path -LiteralPath $installedExe) {
-            Start-Process -FilePath $installedExe -WorkingDirectory (Split-Path -Parent $installedExe)
-            Write-Host 'Launched TrafficMonitorPlus in the taskbar.' -ForegroundColor Green
+            try {
+                Start-Process -FilePath $installedExe -WorkingDirectory (Split-Path -Parent $installedExe) -Verb RunAs
+                Write-Host 'Launched TrafficMonitorPlus (elevated) in the taskbar.' -ForegroundColor Green
+            } catch {
+                Start-Process -FilePath $installedExe -WorkingDirectory (Split-Path -Parent $installedExe)
+                Write-Host 'Launched TrafficMonitorPlus in the taskbar (standard user; CPU temperature requires administrator rights).' -ForegroundColor Yellow
+            }
         }
     }
 }

@@ -37,6 +37,7 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "prerequisites\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\prerequisites\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; AfterInstall: InstallRuntime
+Source: "{#StageDir}\prerequisites\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; AfterInstall: InstallPawnIO
 [Icons]
 Name: "{group}\TrafficMonitorPlus"; Filename: "{app}\TrafficMonitorPlus.exe"; Parameters: "--show-settings"; WorkingDir: "{app}"
 Name: "{group}\Uninstall TrafficMonitorPlus"; Filename: "{uninstallexe}"
@@ -54,4 +55,22 @@ begin
     RaiseException('Could not start the Microsoft Visual C++ runtime installer.');
   if (ResultCode <> 0) and (ResultCode <> 1638) and (ResultCode <> 3010) then
     RaiseException(Format('Microsoft Visual C++ runtime setup failed (code %d).', [ResultCode]));
+end;
+
+procedure InstallPawnIO();
+var ResultCode: Integer;
+begin
+  if FileExists(ExpandConstant('{commonpf64}\PawnIO\PawnIO.sys')) or
+     RegKeyExists(HKLM, 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO') then
+  begin
+    Log('PawnIO driver already installed.');
+    exit;
+  end;
+  if not Exec(ExpandConstant('{tmp}\PawnIO_setup.exe'), '-install -silent', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+  begin
+    Log('Warning: Could not start PawnIO_setup.exe; CPU temperature sensors may require manual PawnIO installation.');
+    exit;
+  end;
+  if ResultCode <> 0 then
+    Log(Format('Warning: PawnIO_setup.exe exited with code %d.', [ResultCode]));
 end;

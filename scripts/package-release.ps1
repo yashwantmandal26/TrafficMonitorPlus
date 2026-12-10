@@ -20,7 +20,13 @@ $runtime=Join-Path $prereq 'vc_redist.x64.exe'
 Invoke-WebRequest 'https://aka.ms/vc14/vc_redist.x64.exe' -OutFile $runtime
 $signature=Get-AuthenticodeSignature -LiteralPath $runtime
 if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation'){throw 'Microsoft runtime signature verification failed.'}
-foreach($name in @('TrafficMonitorPlus.exe','TrafficMonitorPlus.exe.config','OpenHardwareMonitorApi.dll','LibreHardwareMonitorLib.dll','HidSharp.dll','LICENSE','install.bat','scripts\install.ps1','prerequisites\vc_redist.x64.exe')){
+$pawnio=Join-Path $prereq 'PawnIO_setup.exe'
+Invoke-WebRequest 'https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe' -OutFile $pawnio
+$pawnHash=(Get-FileHash -LiteralPath $pawnio -Algorithm SHA256).Hash.ToLowerInvariant()
+if($pawnHash -ne '1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032'){throw "PawnIO_setup.exe SHA-256 mismatch: $pawnHash"}
+$pawnSig=Get-AuthenticodeSignature -LiteralPath $pawnio
+if($pawnSig.Status -ne 'Valid' -or $pawnSig.SignerCertificate.Subject -notmatch 'namazso'){throw 'PawnIO_setup.exe signature verification failed.'}
+foreach($name in @('TrafficMonitorPlus.exe','TrafficMonitorPlus.exe.config','OpenHardwareMonitorApi.dll','LibreHardwareMonitorLib.dll','HidSharp.dll','BlackSharp.Core.dll','DiskInfoToolkit.dll','RAMSPDToolkit-NDD.dll','System.Buffers.dll','System.Memory.dll','System.Numerics.Vectors.dll','System.Runtime.CompilerServices.Unsafe.dll','System.Threading.AccessControl.dll','LICENSE','install.bat','scripts\install.ps1','prerequisites\vc_redist.x64.exe','prerequisites\PawnIO_setup.exe')){
  if(!(Test-Path -LiteralPath (Join-Path $stage $name))){throw "Release is missing $name"}
 }
 $zip=Join-Path $dist "TrafficMonitorPlus-$version-windows-x64.zip"

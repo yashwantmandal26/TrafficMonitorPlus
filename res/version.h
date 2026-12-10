@@ -2,7 +2,7 @@
 
 #define VER_MAJOR 2
 #define VER_MINOR 0
-#define VER_PATCH 2
+#define VER_PATCH 3
 #define VER_BUILD 0
 
 #define STRINGIFY2(x) #x

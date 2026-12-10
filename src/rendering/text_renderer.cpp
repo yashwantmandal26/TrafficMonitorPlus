@@ -318,15 +318,29 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
     m_hit_items.clear();
     if(!m_renderer||items.empty())return 0;
     const bool two_rows=available_height+0.01f>=row_height*2;
+    auto has_item=[&](DisplayItem target){
+        return std::any_of(items.begin(),items.end(),[&](const RenderItem& ri){return ri.item==target;});
+    };
+    const bool no_gpu=!has_item(DisplayItem::GpuUsage)&&!has_item(DisplayItem::GpuTemp);
+    const bool inline_cpu_temp=two_rows&&no_gpu&&has_item(DisplayItem::CpuUsage)&&has_item(DisplayItem::CpuTemp);
+    const bool pair_cpu_ram=two_rows&&no_gpu&&has_item(DisplayItem::CpuUsage)&&has_item(DisplayItem::RamUsage);
+    const RenderItem* cpu_temp_inline=nullptr;
     // Fixed row meaning: network first, then CPU/GPU usage, then CPU/GPU
     // temperature. CPU always occupies the upper device row.
+    // When no GPU metrics are present, CPU + CPU temp share the upper row and
+    // RAM takes the lower row directly beneath CPU.
     std::vector<std::vector<RenderItem>> groups;
     std::vector<int> keys;
     for(const auto& item:items){
+        if(inline_cpu_temp&&item.item==DisplayItem::CpuTemp){
+            cpu_temp_inline=&item;
+            continue;
+        }
         int key=100+static_cast<int>(item.item);
         switch(item.item){
             case DisplayItem::UploadSpeed:case DisplayItem::DownloadSpeed:key=0;break;
             case DisplayItem::CpuUsage:case DisplayItem::GpuUsage:key=1;break;
+            case DisplayItem::RamUsage:key=pair_cpu_ram?1:(100+static_cast<int>(item.item));break;
             case DisplayItem::CpuTemp:case DisplayItem::GpuTemp:key=2;break;
             default:break;
         }
@@ -337,6 +351,7 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
     // Nonnegative spacing always includes a small readable gutter. Negative
     // spacing remains an explicit opt-in to overlapping groups.
     const float gap=spacing<0?spacing:(std::max)(3.0f,spacing);
+    const float inline_gap=(std::max)(2.0f,gap);
     std::vector<size_t> order;
     for(size_t i=0;i<groups.size();++i)order.push_back(i);
     std::stable_sort(order.begin(),order.end(),[&](size_t a,size_t b){
@@ -346,8 +361,8 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
     for(auto index:order){
         auto group=groups[index];
         std::stable_sort(group.begin(),group.end(),[](const RenderItem& a,const RenderItem& b){
-            const bool at=a.item==DisplayItem::DownloadSpeed||a.item==DisplayItem::GpuUsage||a.item==DisplayItem::GpuTemp;
-            const bool bt=b.item==DisplayItem::DownloadSpeed||b.item==DisplayItem::GpuUsage||b.item==DisplayItem::GpuTemp;
+            const bool at=a.item==DisplayItem::DownloadSpeed||a.item==DisplayItem::GpuUsage||a.item==DisplayItem::GpuTemp||a.item==DisplayItem::RamUsage;
+            const bool bt=b.item==DisplayItem::DownloadSpeed||b.item==DisplayItem::GpuUsage||b.item==DisplayItem::GpuTemp||b.item==DisplayItem::RamUsage;
             return !at&&bt;
         });
 
@@ -366,17 +381,50 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
                 label=(std::max)(label,item.label_width);
             }
             float max_extent=0;
-            for(const auto& item:group){
-                const float eff_val_w = (std::max)({item.value_width, std::ceil(m_renderer->MeasureText(item.value).width) + 1.0f});
-                const float row_extent = item.offset_x + label + (item.label.empty() ? 0.0f : item.label_gap) + eff_val_w;
-                max_extent = (std::max)(max_extent, row_extent);
+            std::vector<RenderItem> draw_rows=group;
+            if(pair_cpu_ram&&draw_rows[0].item==DisplayItem::CpuUsage&&draw_rows[1].item==DisplayItem::RamUsage){
+                draw_rows[1].offset_x=draw_rows[0].offset_x;
+            }
+            float temp_x_offset=0.0f,temp_width=0.0f;
+            for(size_t row=0;row<draw_rows.size();++row){
+                const auto& item=draw_rows[row];
+                const float eff_val_w=(std::max)({item.value_width,std::ceil(m_renderer->MeasureText(item.value).width)+1.0f});
+                float row_extent=item.offset_x+label+(item.label.empty()?0.0f:item.label_gap)+eff_val_w;
+                if(row==0&&item.item==DisplayItem::CpuUsage&&cpu_temp_inline){
+                    const float eff_temp_w=(std::max)({cpu_temp_inline->value_width,std::ceil(m_renderer->MeasureText(cpu_temp_inline->value).width)+1.0f});
+                    temp_width=cpu_temp_inline->label_width+(cpu_temp_inline->label.empty()?0.0f:cpu_temp_inline->label_gap)+eff_temp_w;
+                    temp_x_offset=row_extent+inline_gap;
+                    row_extent=temp_x_offset+temp_width;
+                }
+                max_extent=(std::max)(max_extent,row_extent);
             }
             width=max_extent;
-            for(size_t row=0;row<group.size();++row){
-                const float ry = y + row * row_height;
-                DrawItem(group[row],current,ry,label);
-                m_hit_items.push_back({group[row].item, D2D1::RectF(current + group[row].offset_x, ry, current + width, ry + group[row].height + 2)});
+            for(size_t row=0;row<draw_rows.size();++row){
+                const float ry=y+row*row_height;
+                DrawItem(draw_rows[row],current,ry,label);
+                if(row==0&&draw_rows[row].item==DisplayItem::CpuUsage&&cpu_temp_inline){
+                    m_hit_items.push_back({draw_rows[row].item,D2D1::RectF(current+draw_rows[row].offset_x,ry,current+temp_x_offset-inline_gap,ry+draw_rows[row].height+2)});
+                    RenderItem inline_temp=*cpu_temp_inline;
+                    inline_temp.offset_x=0.0f;
+                    DrawItem(inline_temp,current+temp_x_offset,ry,inline_temp.label_width);
+                    m_hit_items.push_back({inline_temp.item,D2D1::RectF(current+temp_x_offset,ry,current+temp_x_offset+temp_width,ry+inline_temp.height+2)});
+                }else{
+                    m_hit_items.push_back({draw_rows[row].item,D2D1::RectF(current+draw_rows[row].offset_x,ry,current+width,ry+draw_rows[row].height+2)});
+                }
             }
+        }else if(two_rows&&group.size()==1&&group[0].item==DisplayItem::CpuUsage&&cpu_temp_inline){
+            const auto& item=group[0];
+            DrawItem(item,current,y,item.label_width);
+            const float cpu_extent=item.offset_x+item.width;
+            m_hit_items.push_back({item.item,D2D1::RectF(current+item.offset_x,y,current+cpu_extent,y+item.height+2)});
+            RenderItem inline_temp=*cpu_temp_inline;
+            inline_temp.offset_x=0.0f;
+            const float eff_temp_w=(std::max)({inline_temp.value_width,std::ceil(m_renderer->MeasureText(inline_temp.value).width)+1.0f});
+            const float temp_width=inline_temp.label_width+(inline_temp.label.empty()?0.0f:inline_temp.label_gap)+eff_temp_w;
+            const float temp_x=current+cpu_extent+inline_gap;
+            DrawItem(inline_temp,temp_x,y,inline_temp.label_width);
+            m_hit_items.push_back({inline_temp.item,D2D1::RectF(temp_x,y,temp_x+temp_width,y+inline_temp.height+2)});
+            width=cpu_extent+inline_gap+temp_width;
         }else if(two_rows&&group.size()==1){
             const auto& item=group[0];
             m_renderer->SetFont(m_family,item.font_size,m_bold);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TrafficMonitorPlus VERSION 2.0.2 LANGUAGES CXX RC)
+project(TrafficMonitorPlus VERSION 2.0.3 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "Build with MSVC on Windows (Visual Studio C++ desktop workload).")
@@ -62,6 +62,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     setupapi
     delayimp
     winhttp
+    bcrypt
     taskschd
     windowsapp
     uxtheme
@@ -103,10 +104,23 @@ set_target_properties(${PROJECT_NAME} PROPERTIES
     LINK_FLAGS "/MANIFEST:NO /DELAYLOAD:OpenHardwareMonitorApi.dll"
 )
 
-foreach(runtime OpenHardwareMonitorApi.dll LibreHardwareMonitorLib.dll HidSharp.dll)
+set(SENSOR_RUNTIME_DLLS
+    "${CMAKE_CURRENT_SOURCE_DIR}/OpenHardwareMonitorApi.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/LibreHardwareMonitorLib.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/HidSharp.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/BlackSharp.Core.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/DiskInfoToolkit.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/RAMSPDToolkit-NDD.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/System.Buffers.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/System.Memory.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/System.Numerics.Vectors.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/System.Runtime.CompilerServices.Unsafe.dll"
+    "${CMAKE_CURRENT_SOURCE_DIR}/lib/sensor-runtime/System.Threading.AccessControl.dll"
+)
+foreach(runtime ${SENSOR_RUNTIME_DLLS})
     add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/${runtime}" "$<TARGET_FILE_DIR:${PROJECT_NAME}>")
+        "${runtime}" "$<TARGET_FILE_DIR:${PROJECT_NAME}>")
 endforeach()
 add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -114,7 +128,7 @@ add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
 install(FILES res/TrafficMonitorPlus.exe.config DESTINATION .)
 
 install(TARGETS ${PROJECT_NAME} RUNTIME DESTINATION .)
-install(FILES OpenHardwareMonitorApi.dll LibreHardwareMonitorLib.dll HidSharp.dll README.md THIRD_PARTY_NOTICES.md DESTINATION .)
+install(FILES ${SENSOR_RUNTIME_DLLS} README.md THIRD_PARTY_NOTICES.md DESTINATION .)
 install(DIRECTORY licenses/ DESTINATION licenses)
 install(FILES install.bat uninstall.bat RELEASE_VALIDATION.md DESTINATION .)
 install(FILES scripts/install.ps1 DESTINATION scripts)
@@ -295,7 +309,7 @@ if(BUILD_TESTING)
     target_compile_options(ux_polish_tests PRIVATE /utf-8)
     set_property(TARGET ux_polish_tests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     target_link_libraries(ux_polish_tests PRIVATE
-        d2d1 dwrite dwmapi winhttp user32 gdi32 ole32 oleaut32
+        d2d1 dwrite dwmapi winhttp bcrypt user32 gdi32 ole32 oleaut32
         advapi32 comctl32 comdlg32 shell32 iphlpapi ws2_32 version windowsapp uxtheme
     )
     add_test(NAME ux_polish_and_packaging COMMAND ux_polish_tests)

@@ -341,13 +341,15 @@ Settings Settings::GetDefaults() {
         s.items[item] = DisplayItemConfig{ false, static_cast<int>(i), L"" };
     }
 
-    // Default 3 columns x 2 rows (Upload/Download, CPU/GPU, CPUTemp/GPUTemp)
-    s.items[DisplayItem::UploadSpeed]   = { true,  0, L"" };
-    s.items[DisplayItem::DownloadSpeed] = { true,  1, L"" };
+    // Default compact layout: Upload/Download, CPU/GPU, CPUTemp/GPUTemp, and RAM
+    s.items[DisplayItem::DownloadSpeed] = { true,  0, L"" };
+    s.items[DisplayItem::UploadSpeed]   = { true,  1, L"" };
     s.items[DisplayItem::CpuUsage]      = { true,  2, L"" };
     s.items[DisplayItem::GpuUsage]      = { true,  3, L"" };
     s.items[DisplayItem::CpuTemp]       = { true,  4, L"" };
-    s.items[DisplayItem::GpuTemp]       = { true,  5, L"" };
+    s.items[DisplayItem::RamUsage]      = { true,  5, L"" };
+    s.items[DisplayItem::RamUsage].offset_x = -7;
+    s.items[DisplayItem::GpuTemp]       = { true,  6, L"" };
 
     return s;
 }

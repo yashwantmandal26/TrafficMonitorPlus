@@ -280,7 +280,9 @@ void SettingsWindow::Render(){
         m_preview->SetShowUnitSigns(m_draft.show_unit_signs);
         m_preview->SetStatValueGap(m_draft.stat_value_gap);
         m_preview->SetThresholds(m_draft);
-        auto items=m_preview->PrepareItems(data,m_draft.GetEnabledItemsSorted(),m_draft.thermal_colors,nullptr,&m_draft.custom_value_colors);
+        auto enabled=m_draft.GetEnabledItemsSorted();
+        FilterMetricsForHardware(enabled,data.has_dedicated_gpu);
+        auto items=m_preview->PrepareItems(data,enabled,m_draft.thermal_colors,nullptr,&m_draft.custom_value_colors);
         m_renderer->GetTarget()->PushAxisAlignedClip(D2D1::RectF(228,163,774,228),D2D1_ANTIALIAS_MODE_ALIASED);
         if(m_draft.layout==LayoutDirection::AutoCompact)m_preview->RenderAutoCompact(items,232,166,static_cast<float>(m_draft.item_spacing),52,26);
         else if(m_draft.layout==LayoutDirection::Stacked)m_preview->RenderStacked(items,232,166,static_cast<float>(m_draft.item_spacing),26);
@@ -686,10 +688,14 @@ void SettingsWindow::Render(){
         Toggle(156,L"Start with Windows",m_startup_ready?L"Elevated sign-in startup is configured.":L"Sensor access may require administrator privileges.",m_draft.auto_start,226,550);
         Text(L"If the widget does not start at sign-in, repair its startup registration.",226,222,550,11,false,RGBF(0x91A0B9));
         Button(D2D1::RectF(226,250,410,282),L"Repair startup",[this](){if(on_repair_startup)on_repair_startup();m_startup_ready=startup_status&&startup_status();});
-        Section(310,112,L"Application updates");
+        Section(310,162,L"Application updates");
         Toggle(355,L"Check for updates",L"Check for a new version when the app starts.",m_draft.check_updates,226,550);
-        Text(L"Sensor refresh frequency is in Performance & sensors.",226,451,550,11,false,RGBF(0x91A0B9));
-        Text(L"TrafficMonitorPlus v2.0.2  \u00B7  Copyright \u00A9 2026 Yashwant Mandal",226,486,550,11,false,RGBF(0xA6C2FF));
+        const std::wstring pending_ver=available_update_version?available_update_version():L"";
+        const bool updating=update_in_progress&&update_in_progress();
+        const std::wstring upd_btn=updating?L"Downloading update...":(!pending_ver.empty()?L"Update now ("+pending_ver+L")":L"Check for updates");
+        Button(D2D1::RectF(226,426,466,458),upd_btn,[this](){if(on_check_or_install_update)on_check_or_install_update();},!pending_ver.empty());
+        Text(!pending_ver.empty()?L"A new release is ready to install directly.":L"Sensor refresh frequency is in Performance & sensors.",480,434,300,11,false,!pending_ver.empty()?RGBF(0x74BDFF):RGBF(0x91A0B9));
+        Text(std::format(L"TrafficMonitorPlus v{}.{}.{}  \u00B7  Copyright \u00A9 2026 Yashwant Mandal",VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH),226,490,550,11,false,RGBF(0xA6C2FF));
     }else if(m_page==7){
         Section(110,108,L"Notifications");
         Toggle(154,L"Usage alerts",L"Notify when CPU, memory or temperature stays high.",m_draft.notifications_enabled,226,550);

@@ -99,7 +99,9 @@ private:
 
     /// Creates hidden message window for timers/messages.
     bool CreateMessageWindow();
-    void StartUpdateCheck();
+    void StartUpdateCheck(bool manual = false);
+    void PromptAndInstallUpdate();
+    void BeginInstallUpdate();
 
     /// Window procedure for the hidden message window.
     static LRESULT CALLBACK MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -152,6 +154,10 @@ private:
     bool m_ram_alert_sent = false;
     bool m_temp_alert_sent = false;
     std::wstring m_update_notice;
+    UpdateInfo m_latest_update{};
+    bool m_update_prompt_shown = false;
+    std::atomic<bool> m_update_installing{false};
+    std::thread m_update_install_worker;
 
     // Windows version info (cached at init)
     WinVersionInfo m_winver{};

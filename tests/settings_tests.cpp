@@ -64,10 +64,11 @@ int main() {
     check(nlohmann::json::parse(actualFile,nullptr,false) == nlohmann::json::parse(expectedFile,nullptr,false),
         "every factory default matches the saved user configuration");
     actualFile.close(); expectedFile.close();
-    check(defaults.poll_interval_ms == 1000 && defaults.taskbar_offset_x == 11 && defaults.taskbar_offset_y == 2 &&
-        defaults.item_spacing == 5 && !defaults.font_bold && defaults.font_size == 13 &&
-        defaults.layout == tmp::LayoutDirection::AutoCompact && defaults.GetEnabledItemsSorted().size() == 6 &&
-        !defaults.items.at(tmp::DisplayItem::RamUsage).enabled, "fresh install restores the complete saved preset");
+    check(defaults.poll_interval_ms == 1000 && defaults.taskbar_offset_x == 8 && defaults.taskbar_offset_y == 2 &&
+        defaults.item_spacing == -2 && !defaults.font_bold && defaults.font_size == 13 &&
+        defaults.layout == tmp::LayoutDirection::AutoCompact && defaults.GetEnabledItemsSorted().size() == 7 &&
+        defaults.items.at(tmp::DisplayItem::RamUsage).enabled &&
+        defaults.items.at(tmp::DisplayItem::RamUsage).offset_x == -7, "fresh install restores the complete saved preset");
     fs::remove_all(dir);
     return failures ? 1 : 0;
 }

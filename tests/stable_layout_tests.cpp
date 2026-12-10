@@ -153,6 +153,36 @@ int main() {
                 ++failures;
             }
         }
+        // Integrated-only layout: GPU usage & GPU temp filtered out; CPU + CPU temp on row 0, RAM directly below CPU on row 1.
+        {
+            auto igpu_defaults = tmp::Settings::GetDefaults();
+            auto igpu_enabled = igpu_defaults.GetEnabledItemsSorted();
+            tmp::FilterMetricsForHardware(igpu_enabled, false);
+            auto igpu_data = low;
+            igpu_data.has_dedicated_gpu = false;
+            igpu_data.ram_usage_percent = 53.0;
+            auto igpu_prepared = text.PrepareItems(igpu_data, igpu_enabled, true);
+            renderer.BeginDraw();
+            const float compact_w = text.RenderAutoCompact(igpu_prepared, 2, 1, static_cast<float>(igpu_defaults.item_spacing), 42, 20);
+            renderer.EndDraw();
+            const auto& igpu_hits = text.GetHitItems();
+            const tmp::HitItem *cpu_hit = nullptr, *cpu_temp_hit = nullptr, *ram_hit = nullptr;
+            bool saw_gpu = false;
+            for (const auto& h : igpu_hits) {
+                if (h.item == tmp::DisplayItem::CpuUsage) cpu_hit = &h;
+                else if (h.item == tmp::DisplayItem::CpuTemp) cpu_temp_hit = &h;
+                else if (h.item == tmp::DisplayItem::RamUsage) ram_hit = &h;
+                else if (h.item == tmp::DisplayItem::GpuUsage || h.item == tmp::DisplayItem::GpuTemp) saw_gpu = true;
+            }
+            if (saw_gpu || !cpu_hit || !cpu_temp_hit || !ram_hit || compact_w <= 0.0f ||
+                std::abs(cpu_hit->rect.top - cpu_temp_hit->rect.top) > 0.5f ||
+                cpu_temp_hit->rect.left < cpu_hit->rect.right ||
+                ram_hit->rect.top <= cpu_hit->rect.top ||
+                std::abs(ram_hit->rect.left - cpu_hit->rect.left) > 0.5f) {
+                std::cerr << "Integrated-only compact layout did not pair CPU+CpuTemp on top row and RAM below CPU\n";
+                ++failures;
+            }
+        }
         settings.items[tmp::DisplayItem::GpuUsage].font_size=18;
         settings.items[tmp::DisplayItem::GpuUsage].value_width=120;
         settings.items[tmp::DisplayItem::CpuUsage].show_unit=false;

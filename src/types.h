@@ -10,7 +10,7 @@ namespace tmp {
 // ─── Version ───────────────────────────────────────────
 constexpr int VERSION_MAJOR = 2;
 constexpr int VERSION_MINOR = 0;
-constexpr int VERSION_PATCH = 2;
+constexpr int VERSION_PATCH = 3;
 constexpr const wchar_t* APP_NAME       = L"TrafficMonitorPlus";
 constexpr const wchar_t* APP_MUTEX_NAME = L"Global\\TrafficMonitorPlus_SingleInstance";
 constexpr const wchar_t* CONFIG_FILE    = L"config.json";
@@ -58,6 +58,15 @@ struct DisplayItemConfig {
     int offset_x = 0;             // Custom horizontal shift/move for this individual element
     bool show_unit = true;        // Show unit sign (%, °C, W, GHz, etc.) for this individual metric
 };
+
+inline void FilterMetricsForHardware(
+    std::vector<std::pair<DisplayItem, DisplayItemConfig>>& items,
+    bool has_dedicated_gpu) {
+    if (has_dedicated_gpu) return;
+    std::erase_if(items, [](const auto& entry) {
+        return entry.first == DisplayItem::GpuUsage || entry.first == DisplayItem::GpuTemp;
+    });
+}
 
 inline const char* GetItemKey(DisplayItem item) {
     switch (item) {
@@ -110,6 +119,7 @@ struct TelemetryData {
     double gpu_usage_percent = -1.0;
     double gpu_temp_celsius  = -1.0;
     std::wstring gpu_prefix  = L"GPU:";
+    bool has_dedicated_gpu   = true;
 
     // Battery
     double battery_wattage   = std::numeric_limits<double>::quiet_NaN(); // Positive charging, negative discharging; NaN unavailable.

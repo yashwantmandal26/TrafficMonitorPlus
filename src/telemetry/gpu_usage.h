@@ -18,9 +18,41 @@ inline std::wstring GpuAdapterKey(std::wstring_view engine) {
     return std::format(L"luid_0x{:08x}_0x{:08x}", high, low);
 }
 
+inline bool StartsWithCaseInsensitive(std::wstring_view text, std::wstring_view prefix) {
+    if (text.size() < prefix.size()) return false;
+    for (size_t i = 0; i < prefix.size(); ++i) {
+        wchar_t a = text[i], b = prefix[i];
+        if (a >= L'a' && a <= L'z') a = static_cast<wchar_t>(a - (L'a' - L'A'));
+        if (b >= L'a' && b <= L'z') b = static_cast<wchar_t>(b - (L'a' - L'A'));
+        if (a != b) return false;
+    }
+    return true;
+}
+
+inline bool IsPciDisplayInstance(std::wstring_view instance_id) {
+    return StartsWithCaseInsensitive(instance_id, L"PCI\\VEN_");
+}
+
+inline bool IsNvidiaPciInstance(std::wstring_view instance_id) {
+    return StartsWithCaseInsensitive(instance_id, L"PCI\\VEN_10DE");
+}
+
 inline bool HasDedicatedGpu(const std::map<std::wstring, GpuAdapterType>& adapter_types) {
     return std::any_of(adapter_types.begin(), adapter_types.end(),
         [](const auto& entry) { return entry.second == GpuAdapterType::Discrete; });
+}
+
+inline bool HasDedicatedGpu(
+    const std::map<std::wstring, GpuAdapterType>& adapter_types,
+    const std::vector<std::wstring>& disabled_pci_display_instances) {
+    if (HasDedicatedGpu(adapter_types)) return true;
+    const bool has_active_igpu = std::any_of(adapter_types.begin(), adapter_types.end(),
+        [](const auto& entry) { return entry.second == GpuAdapterType::Integrated; });
+    for (const auto& instance_id : disabled_pci_display_instances) {
+        if (IsNvidiaPciInstance(instance_id)) return true;
+        if (has_active_igpu && IsPciDisplayInstance(instance_id)) return true;
+    }
+    return false;
 }
 
 inline std::wstring SelectGpuPrefix(

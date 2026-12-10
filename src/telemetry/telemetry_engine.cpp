@@ -44,6 +44,9 @@ void TelemetryEngine::Poll() {
     m_latest.gpu_usage_percent=hardware.gpu_usage;
     m_latest.gpu_temp_celsius=hardware.gpu_temperature;
     m_latest.gpu_prefix        = hardware.gpu_prefix;
+    if (hardware.gpu_inventory_ready) {
+        m_latest.has_dedicated_gpu = hardware.has_dedicated_gpu;
+    }
     m_latest.cpu_temperature_summary = hardware.cpu_temperature_summary;
     m_latest.gpu_temperature_summary = hardware.gpu_temperature_summary;
 

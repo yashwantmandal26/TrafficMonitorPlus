@@ -102,6 +102,25 @@ int main() {
     check_label(tmp::SelectGpuPrefix(L"", hybrid, true), L"GPU:", "Hybrid with no active engine must show GPU:");
     check_label(tmp::SelectGpuPrefix(dgpu, dgpu_only, true), L"dGPU:", "Dedicated-only device must show dGPU:");
 
+    // Disabled dedicated GPU detection (e.g. dGPU disabled in Device Manager while iGPU stays active)
+    const std::vector<std::wstring> disabled_nvidia = {L"PCI\\VEN_10DE&DEV_28A1&SUBSYS_80051B61&REV_A1\\4&14912CF9&0&0008"};
+    const std::vector<std::wstring> disabled_amd = {L"PCI\\VEN_1002&DEV_73EF&SUBSYS_00001002&REV_C7\\4&12345&0&0008"};
+    const std::vector<std::wstring> disabled_virtual = {L"ROOT\\DISPLAY\\0000", L"SWD\\DRIVERENUM\\VirtualAdapter"};
+    if (!tmp::HasDedicatedGpu(igpu_only, disabled_nvidia)) {
+        std::cerr << "Disabled NVIDIA dGPU alongside iGPU must be detected as having a dGPU\n";
+        ++failed;
+    }
+    if (!tmp::HasDedicatedGpu(igpu_only, disabled_amd)) {
+        std::cerr << "Disabled AMD PCI dGPU alongside iGPU must be detected as having a dGPU\n";
+        ++failed;
+    }
+    if (tmp::HasDedicatedGpu(igpu_only, disabled_virtual)) {
+        std::cerr << "Disabled virtual/software display adapter must not count as a dGPU\n";
+        ++failed;
+    }
+    check_label(tmp::SelectGpuPrefix(igpu, igpu_only, tmp::HasDedicatedGpu(igpu_only, disabled_nvidia)),
+        L"iGPU:", "Laptop with disabled dGPU must display iGPU: while running on iGPU");
+
     // Per-process GPU utilization aggregation
     const auto proc_gpu = tmp::AggregateProcessGpuUsage({
         {L"pid_100_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 12.5},

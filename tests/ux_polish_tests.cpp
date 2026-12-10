@@ -38,7 +38,7 @@ int main() {
         check(tmp::VERSION_MAJOR == VER_MAJOR, "VERSION_MAJOR matches res/version.h");
         check(tmp::VERSION_MINOR == VER_MINOR, "VERSION_MINOR matches res/version.h");
         check(tmp::VERSION_PATCH == VER_PATCH, "VERSION_PATCH matches res/version.h");
-        check(tmp::VERSION_MAJOR == 2 && tmp::VERSION_MINOR == 0 && tmp::VERSION_PATCH == 2, "Current release version is 2.0.2");
+        check(tmp::VERSION_MAJOR == 2 && tmp::VERSION_MINOR == 0 && tmp::VERSION_PATCH == 3, "Current release version is 2.0.3");
 
         // Verify manifest contains matching version
         std::ifstream manifest("res/app.manifest");
@@ -48,13 +48,42 @@ int main() {
         std::string line;
         bool found_manifest_ver = false;
         while (std::getline(manifest, line)) {
-            if (line.find("version=\"2.0.2.0\"") != std::string::npos) {
+            if (line.find("version=\"2.0.3.0\"") != std::string::npos) {
                 found_manifest_ver = true;
                 break;
             }
         }
-        check(found_manifest_ver, "app.manifest specifies version 2.0.2.0");
-        check(!tmp::Updater::IsNewerVersion(L"v1.86",2,0,2), "Public legacy 1.86 does not supersede 2.0.2");
+        check(found_manifest_ver, "app.manifest specifies version 2.0.3.0");
+        check(!tmp::Updater::IsNewerVersion(L"v1.86",2,0,3), "Public legacy 1.86 does not supersede 2.0.3");
+
+        // Verify Release JSON & SHA256SUMS parsing + URL trust check
+        const std::string release_json = R"({
+            "tag_name": "v2.0.4",
+            "html_url": "https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.4",
+            "body": "Bug fixes",
+            "assets": [
+                {"name": "TrafficMonitorPlus-2.0.4-Setup-x64.exe", "browser_download_url": "https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.4/TrafficMonitorPlus-2.0.4-Setup-x64.exe"},
+                {"name": "TrafficMonitorPlus-2.0.4-windows-x64.zip", "browser_download_url": "https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.4/TrafficMonitorPlus-2.0.4-windows-x64.zip"},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.4/SHA256SUMS.txt"},
+                {"name": "Evil-Setup-x64.exe", "browser_download_url": "http://evil.example.com/Setup-x64.exe"}
+            ]
+        })";
+        const auto parsed_new = tmp::Updater::ParseReleaseJson(release_json, 2, 0, 3);
+        check(parsed_new.update_available && parsed_new.latest_version == L"v2.0.4", "ParseReleaseJson detects newer release");
+        check(parsed_new.setup_name == L"TrafficMonitorPlus-2.0.4-Setup-x64.exe", "ParseReleaseJson extracts trusted Setup asset");
+        check(parsed_new.zip_name == L"TrafficMonitorPlus-2.0.4-windows-x64.zip", "ParseReleaseJson extracts trusted ZIP asset");
+        check(!parsed_new.checksums_url.empty(), "ParseReleaseJson extracts SHA256SUMS.txt URL");
+        const auto parsed_same = tmp::Updater::ParseReleaseJson(release_json, 2, 0, 4);
+        check(!parsed_same.update_available, "ParseReleaseJson does not trigger popup when already on latest version");
+        check(!tmp::Updater::IsTrustedDownloadUrl(L"http://github.com/a/b") &&
+              !tmp::Updater::IsTrustedDownloadUrl(L"https://evil.example.com/a.exe") &&
+              tmp::Updater::IsTrustedDownloadUrl(L"https://objects.githubusercontent.com/github-production-release-asset-123/Setup.exe"),
+              "IsTrustedDownloadUrl permits only HTTPS GitHub hosts");
+        const std::string sums = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  TrafficMonitorPlus-2.0.4-Setup-x64.exe\r\n"
+                                 "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210  TrafficMonitorPlus-2.0.4-windows-x64.zip\r\n";
+        check(tmp::Updater::ParseSha256Sums(sums, L"TrafficMonitorPlus-2.0.4-Setup-x64.exe") ==
+              L"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "ParseSha256Sums extracts matching SHA-256 digest");
 
         // Verify Updater version comparison logic
         check(!tmp::Updater::IsNewerVersion(L"v1.2.25", 1, 2, 25), "Current installed version does not notify update");

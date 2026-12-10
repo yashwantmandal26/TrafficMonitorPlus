@@ -6,6 +6,9 @@
 #include "telemetry/measurement_validation.h"
 #include <dxcore.h>
 #include <dxgi1_2.h>
+#include <setupapi.h>
+#include <devguid.h>
+#include <cfgmgr32.h>
 
 namespace tmp {
 
@@ -43,6 +46,55 @@ void ClassifyGpuAdapters(const std::vector<std::wstring>& keys, std::map<std::ws
         }
     }
     FreeLibrary(module);
+}
+
+std::vector<std::wstring> EnumerateDisabledPciDisplayAdapters() {
+    std::vector<std::wstring> disabled;
+    HDEVINFO devInfo = SetupDiGetClassDevsW(&GUID_DEVCLASS_DISPLAY, nullptr, nullptr, DIGCF_PRESENT);
+    if (devInfo == INVALID_HANDLE_VALUE) return disabled;
+
+    HMODULE cfgmgr = LoadLibraryExW(L"cfgmgr32.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    using GetDevNodeStatusFn = CONFIGRET(WINAPI*)(PULONG, PULONG, DEVINST, ULONG);
+    auto getStatus = cfgmgr ? reinterpret_cast<GetDevNodeStatusFn>(GetProcAddress(cfgmgr, "CM_Get_DevNode_Status")) : nullptr;
+
+    if (getStatus) {
+        SP_DEVINFO_DATA devData{};
+        devData.cbSize = sizeof(SP_DEVINFO_DATA);
+        for (DWORD index = 0; SetupDiEnumDeviceInfo(devInfo, index, &devData); ++index) {
+            ULONG status = 0, problem = 0;
+            if (getStatus(&status, &problem, devData.DevInst, 0) != CR_SUCCESS) continue;
+            if ((status & DN_HAS_PROBLEM) == 0 ||
+                (problem != CM_PROB_DISABLED && problem != CM_PROB_HARDWARE_DISABLED)) {
+                continue;
+            }
+            wchar_t instanceId[512]{};
+            if (SetupDiGetDeviceInstanceIdW(devInfo, &devData, instanceId, _countof(instanceId), nullptr) &&
+                IsPciDisplayInstance(instanceId)) {
+                disabled.emplace_back(instanceId);
+            }
+        }
+    }
+
+    if (cfgmgr) FreeLibrary(cfgmgr);
+    SetupDiDestroyDeviceInfoList(devInfo);
+    return disabled;
+}
+
+bool IsPawnIoInstalled() {
+    if (SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT)) {
+        if (SC_HANDLE svc = OpenServiceW(scm, L"PawnIO", SERVICE_QUERY_STATUS)) {
+            CloseServiceHandle(svc);
+            CloseServiceHandle(scm);
+            return true;
+        }
+        CloseServiceHandle(scm);
+    }
+    wchar_t pf[MAX_PATH]{};
+    if (GetEnvironmentVariableW(L"ProgramFiles", pf, _countof(pf)) > 0) {
+        const std::wstring sysPath = std::wstring(pf) + L"\\PawnIO\\PawnIO.sys";
+        if (GetFileAttributesW(sysPath.c_str()) != INVALID_FILE_ATTRIBUTES) return true;
+    }
+    return false;
 }
 } // namespace
 
@@ -86,6 +138,7 @@ void HardwareMonitor::CloseSensors() {
 
 void HardwareMonitor::Init() {
     if (m_worker.joinable()) return;
+    DetectGpuType();
     m_worker = std::thread([this]() {
         const HRESULT com = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         try {
@@ -118,6 +171,8 @@ void HardwareMonitor::Publish() {
         m_published_at = std::chrono::steady_clock::now();
         m_published_cpu=m_cpu_temp; m_published_gpu=m_gpu_temp; m_published_usage=m_gpu_usage;
         m_published_available=m_available; m_published_prefix=m_gpu_prefix;
+        m_published_has_dedicated_gpu = m_has_dedicated_gpu;
+        m_inventory_ready = true;
         m_published_cpu_temperature_summary = m_cpu_temperature_history.Record(
             m_published_at, m_cpu_temp, m_cpu_temperature_source);
         m_published_gpu_temperature_summary = m_gpu_temperature_history.Record(
@@ -175,13 +230,21 @@ void HardwareMonitor::DetectGpuType() {
     }
     ClassifyGpuAdapters(unclassified, m_gpu_types);
     m_gpu_vendors = std::move(vendors);
+    m_disabled_pci_displays = EnumerateDisabledPciDisplayAdapters();
     m_hardware_gpu_count = m_gpu_vendors.size();
     m_nvidia_gpu_count = std::count_if(m_gpu_vendors.begin(), m_gpu_vendors.end(),
         [](const auto& entry) { return entry.second == 0x10DE; });
-    m_has_dedicated_gpu = HasDedicatedGpu(m_gpu_types);
+    m_has_dedicated_gpu = HasDedicatedGpu(m_gpu_types, m_disabled_pci_displays);
     if (!m_gpu_vendors.contains(GpuAdapterKey(m_active_gpu_engine))) m_active_gpu_engine.clear();
     if (m_hardware_gpu_count == 1) m_gpu_prefix = GetActiveGpuLabel(m_gpu_vendors.begin()->first);
     else m_gpu_prefix = GetActiveGpuLabel(m_active_gpu_engine);
+    m_last_adapter_scan = GetTickCount64();
+    {
+        std::lock_guard lock(m_snapshot_mutex);
+        m_published_has_dedicated_gpu = m_has_dedicated_gpu;
+        m_published_prefix = m_gpu_prefix;
+        m_inventory_ready = true;
+    }
 }
 
 bool HardwareMonitor::InitPdhGpu() {
@@ -246,7 +309,7 @@ std::wstring HardwareMonitor::GetActiveGpuLabel(const std::wstring& engine) {
     if (key.empty()) return L"GPU:";
     if (m_gpu_vendors.contains(key) && !m_gpu_types.contains(key)) {
         ClassifyGpuAdapters({key}, m_gpu_types);
-        m_has_dedicated_gpu = HasDedicatedGpu(m_gpu_types);
+        m_has_dedicated_gpu = HasDedicatedGpu(m_gpu_types, m_disabled_pci_displays);
     }
     return SelectGpuPrefix(engine, m_gpu_types, m_has_dedicated_gpu);
 }
@@ -260,16 +323,19 @@ std::wstring HardwareMonitor::GetStatus() const {
 
 std::wstring HardwareMonitor::BuildStatus() const {
     return L"LibreHardwareMonitor: " + (m_using_ohm ? std::wstring(L"loaded") : L"unavailable") +
+        L"\r\nPawnIO driver: " + (IsPawnIoInstalled() ? std::wstring(L"installed") : std::wstring(L"not installed")) +
         L"\r\nProvider message: " + m_sensor_error +
         L"\r\nCPU temperature: " + std::to_wstring(m_cpu_temp) +
         L" C\r\nCPU source: " + m_cpu_temperature_source + L"\r\nGPU temperature: " + std::to_wstring(m_gpu_temp) +
         L" C\r\nGPU load: " + std::to_wstring(m_gpu_usage) + L" %\r\nGPU source: " + m_gpu_source +
         L"\r\nGPU temperature source: "+m_gpu_temperature_source+
         L"\r\nGPU label: " + m_gpu_prefix + L"\r\nActive engine: " + m_active_gpu_engine +
+        L"\r\nDedicated GPU present: " + (m_has_dedicated_gpu ? std::wstring(L"yes") : std::wstring(L"no")) +
+        L"\r\nDisabled PCI display adapters: " + std::to_wstring(m_disabled_pci_displays.size()) +
         L"\r\nHardware GPU adapters: "+std::to_wstring(m_hardware_gpu_count)+L" (NVIDIA: "+std::to_wstring(m_nvidia_gpu_count)+L")"+
         L"\r\n" + m_gpu_error +
         L"\r\nNegative values mean unavailable. CPU package sensors can require administrator rights "
-        L"and a compatible driver. ACPI thermal zones are not reported as CPU temperature. "
+        L"and the PawnIO driver (bundled in Setup prerequisites). ACPI thermal zones are not reported as CPU temperature. "
         L"GPU temperatures without an unambiguous adapter match are unavailable.\r\n";
 }
 
@@ -356,14 +422,15 @@ bool HardwareMonitor::TryInitNvApi() {
 }
 
 void HardwareMonitor::ReadSensors() {
-    if(m_rescan_adapters.exchange(false))DetectGpuType();
+    if (m_rescan_adapters.exchange(false) || GetTickCount64() - m_last_adapter_scan >= 5000) DetectGpuType();
+    if (m_has_dedicated_gpu && m_nvidia_gpu_count > 0 && !m_using_nvapi) TryInitNvApi();
     m_cpu_temp = m_gpu_temp = m_gpu_usage = -1.0;
     m_cpu_temperature_source=L"Unavailable";
     m_gpu_temperature_source=L"Unavailable";
     m_gpu_temperature_id.clear();
 
     const bool need_cpu=m_cpu_requested;
-    const bool need_gpu=m_gpu_requested && !m_using_nvapi;
+    const bool need_gpu=m_gpu_requested && m_has_dedicated_gpu && !m_using_nvapi;
     // Retry a bridge that loaded before its driver became ready, rather than
     // leaving a missing CPU reading unavailable for the entire session.
     if(need_cpu&&m_using_ohm&&GetCpuTemp()<0&&GetTickCount64()-m_last_managed_attempt>=30000){
@@ -384,6 +451,9 @@ void HardwareMonitor::ReadSensors() {
             const auto cpu=SelectCpuTemperature(m_ohm->AllCpuTemperature());
             m_cpu_temp = cpu.value;
             if (cpu.value > 0.0) m_cpu_temperature_source = cpu.source + L" (LibreHardwareMonitor)";
+            else if (m_sensor_error.empty() && !IsPawnIoInstalled()) {
+                m_sensor_error = L"PawnIO driver is not installed. Run TrafficMonitorPlus Setup or prerequisites\\PawnIO_setup.exe as administrator.";
+            }
         }
         if(need_gpu){
             float gpu_t = m_ohm->GpuTemperature();
@@ -404,6 +474,13 @@ void HardwareMonitor::ReadSensors() {
       }
     }
     m_gpu_source = m_gpu_usage >= 0 ? L"LibreHardwareMonitor" : L"Unavailable";
+    if (!m_has_dedicated_gpu) {
+        m_gpu_temp = m_gpu_usage = -1.0;
+        m_gpu_source = L"Hidden (no dedicated GPU)";
+        m_gpu_temperature_source = L"Hidden (no dedicated GPU)";
+        m_process_gpu.clear();
+        return;
+    }
     if(!CanUseUnidentifiedGpuSensor(m_hardware_gpu_count)){m_gpu_temp=m_gpu_usage=-1;m_gpu_temperature_source=L"Unavailable (adapter identity ambiguous)";}
     PollPdhGpu();
     if (m_using_nvapi && ((m_gpu_requested && m_gpu_temp < 0) || m_gpu_usage < 0)) {

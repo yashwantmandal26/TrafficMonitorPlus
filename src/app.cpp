@@ -267,6 +267,15 @@ bool App::Init(HINSTANCE hInstance) {
     };
     m_settings_window->on_sensor_status = [this]() { OnMenuCommand(IDM_SENSOR_STATUS); };
     m_settings_window->on_repair_startup = [this]() { OnMenuCommand(IDM_SENSOR_ADMIN); };
+    m_settings_window->available_update_version = [this]() {
+        return m_latest_update.update_available ? m_latest_update.latest_version : std::wstring{};
+    };
+    m_settings_window->update_in_progress = [this]() { return m_update_installing.load(); };
+    m_settings_window->on_check_or_install_update = [this]() {
+        if (m_update_installing.load()) return;
+        if (m_latest_update.update_available) PromptAndInstallUpdate();
+        else StartUpdateCheck(true);
+    };
     m_settings_window->startup_status = []() { return AutoStart::IsEnabled(); };
     m_settings_window->history_status = [this]() { return m_usage.Status(); };
     m_settings_window->is_native_windows_usage = [this]() {const auto snap=GetUsageSnapshot();const auto date=UsageHistory::LocalDate();return PreferWindowsUsage(snap.has_today&&snap.query_date==Utf8ToWide(date),snap.today,m_usage.Day(date));};
@@ -315,7 +324,10 @@ bool App::Init(HINSTANCE hInstance) {
         m_telemetry->SetPollInterval(s.poll_interval_ms);
         m_telemetry->SetTemperatureRequests(s.items.at(DisplayItem::CpuTemp).enabled,s.items.at(DisplayItem::GpuTemp).enabled);
         StartUpdateCheck();
-        if (!s.check_updates) m_update_notice.clear();
+        if (!s.check_updates) {
+            m_update_notice.clear();
+            m_latest_update = UpdateInfo{};
+        }
         if (m_timer_id) KillTimer(m_hMsgWnd, m_timer_id);
         m_timer_id = SetTimer(m_hMsgWnd, TIMER_ID, s.poll_interval_ms, nullptr);
         if (m_taskbar) {
@@ -346,18 +358,53 @@ bool App::Init(HINSTANCE hInstance) {
 // ────────────────────────────────────────────────────────
 // Message Window
 // ────────────────────────────────────────────────────────
-void App::StartUpdateCheck() {
-    if (m_settings->check_updates && !m_updater) {
-        m_updater = std::make_unique<Updater>();
-        m_updater->CheckForUpdatesAsync([this](const UpdateInfo& info) {
-            if (info.update_available && m_tray) {
-                std::wstring note = L"TrafficMonitorPlus " + info.latest_version + L" is available!";
-                auto message = new std::wstring(std::move(note));
-                if (!PostMessageW(m_hMsgWnd, WM_APP + 20, 0, reinterpret_cast<LPARAM>(message))) delete message;
-            }
-        });
-    }
+void App::StartUpdateCheck(bool manual) {
+    if (!manual && !m_settings->check_updates) return;
+    if (!m_updater) m_updater = std::make_unique<Updater>();
+    m_updater->CheckForUpdatesAsync([this, manual](const UpdateInfo& info) {
+        if (!m_hMsgWnd || m_shutting_down.load()) return;
+        auto payload = new UpdateInfo(info);
+        if (!PostMessageW(m_hMsgWnd, WM_APP + 20, manual ? 1 : 0, reinterpret_cast<LPARAM>(payload))) {
+            delete payload;
+        }
+    });
+}
 
+void App::PromptAndInstallUpdate() {
+    if (!m_latest_update.update_available || m_update_installing.load()) return;
+    const HWND owner = (m_settings_window && m_settings_window->IsVisible())
+        ? m_settings_window->GetHwnd()
+        : ((m_taskbar && m_taskbar->IsVisible()) ? m_taskbar->GetHwnd() : m_hMsgWnd);
+    const std::wstring current = std::format(L"v{}.{}.{}", VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH);
+    const std::wstring msg =
+        L"A new update for TrafficMonitorPlus is available!\n\n"
+        L"Current version: " + current + L"\n"
+        L"Latest version: " + m_latest_update.latest_version + L"\n\n"
+        L"Please update to the latest version. Click Yes to download and install the update automatically (your settings and usage history will be preserved).";
+    const int choice = MessageBoxW(owner, msg.c_str(), L"TrafficMonitorPlus Update Available",
+        MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND);
+    if (choice == IDYES) {
+        BeginInstallUpdate();
+    }
+}
+
+void App::BeginInstallUpdate() {
+    if (!m_latest_update.update_available || m_update_installing.exchange(true)) return;
+    if (m_settings_window && m_settings_window->IsVisible()) {
+        InvalidateRect(m_settings_window->GetHwnd(), nullptr, FALSE);
+    }
+    const UpdateInfo info = m_latest_update;
+    const fs::path exe_path = AutoStart::GetCurrentExePath();
+    if (m_update_install_worker.joinable()) m_update_install_worker.join();
+    m_update_install_worker = std::thread([this, info, exe_path]() {
+        std::wstring error;
+        const bool ok = Updater::StageAndLaunchUpdate(info, exe_path, error);
+        if (m_shutting_down.load() || !m_hMsgWnd) return;
+        auto* result = new std::pair<bool, std::wstring>(ok, std::move(error));
+        if (!PostMessageW(m_hMsgWnd, WM_APP + 23, 0, reinterpret_cast<LPARAM>(result))) {
+            delete result;
+        }
+    });
 }
 
 bool App::CreateMessageWindow() {
@@ -405,10 +452,55 @@ LRESULT CALLBACK App::MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             if(app.m_telemetry)app.m_telemetry->RequestAdapterRescan();
             return 0;
         case WM_APP + 20: {
-            std::unique_ptr<std::wstring> notice(reinterpret_cast<std::wstring*>(lParam));
-            if (!app.m_settings->check_updates) return 0;
-            app.m_update_notice = *notice;
+            std::unique_ptr<UpdateInfo> info(reinterpret_cast<UpdateInfo*>(lParam));
+            const bool manual = (wParam != 0);
+            if (!info || app.m_shutting_down.load()) return 0;
+            if (!info->update_available) {
+                app.m_latest_update = UpdateInfo{};
+                app.m_update_notice.clear();
+                app.UpdateTrayTooltip();
+                if (app.m_settings_window && app.m_settings_window->IsVisible()) {
+                    InvalidateRect(app.m_settings_window->GetHwnd(), nullptr, FALSE);
+                }
+                if (manual) {
+                    const HWND owner = (app.m_settings_window && app.m_settings_window->IsVisible())
+                        ? app.m_settings_window->GetHwnd() : app.m_hMsgWnd;
+                    const std::wstring msg = std::format(
+                        L"You are already on the latest version (v{}.{}.{}).",
+                        VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH);
+                    MessageBoxW(owner, msg.c_str(), L"Up to date", MB_OK | MB_ICONINFORMATION);
+                }
+                return 0;
+            }
+            if (!manual && !app.m_settings->check_updates) return 0;
+            app.m_latest_update = *info;
+            app.m_update_notice = L"TrafficMonitorPlus " + info->latest_version + L" is available!";
             app.UpdateTrayTooltip();
+            if (app.m_settings_window && app.m_settings_window->IsVisible()) {
+                InvalidateRect(app.m_settings_window->GetHwnd(), nullptr, FALSE);
+            }
+            if (manual || !app.m_update_prompt_shown) {
+                app.m_update_prompt_shown = true;
+                app.PromptAndInstallUpdate();
+            }
+            return 0;
+        }
+        case WM_APP + 23: {
+            std::unique_ptr<std::pair<bool, std::wstring>> res(reinterpret_cast<std::pair<bool, std::wstring>*>(lParam));
+            app.m_update_installing = false;
+            if (app.m_settings_window && app.m_settings_window->IsVisible()) {
+                InvalidateRect(app.m_settings_window->GetHwnd(), nullptr, FALSE);
+            }
+            if (!res || app.m_shutting_down.load()) return 0;
+            if (res->first) {
+                app.Shutdown();
+                PostQuitMessage(0);
+            } else {
+                const HWND owner = (app.m_settings_window && app.m_settings_window->IsVisible())
+                    ? app.m_settings_window->GetHwnd() : app.m_hMsgWnd;
+                MessageBoxW(owner, res->second.empty() ? L"Could not install the update." : res->second.c_str(),
+                    L"Update Failed", MB_OK | MB_ICONERROR);
+            }
             return 0;
         }
         case WM_APP + 21: {
@@ -533,11 +625,14 @@ void App::Shutdown() {
     }
     // Stop the updater worker before destroying objects used by its callback.
     m_updater.reset();
+    if (m_update_install_worker.joinable()) m_update_install_worker.join();
     MSG pending{};
     while (PeekMessageW(&pending, m_hMsgWnd, WM_APP + 20, WM_APP + 20, PM_REMOVE))
-        delete reinterpret_cast<std::wstring*>(pending.lParam);
+        delete reinterpret_cast<UpdateInfo*>(pending.lParam);
     while (PeekMessageW(&pending, m_hMsgWnd, WM_APP + 22, WM_APP + 22, PM_REMOVE))
         delete reinterpret_cast<WindowsUsageSnapshot*>(pending.lParam);
+    while (PeekMessageW(&pending, m_hMsgWnd, WM_APP + 23, WM_APP + 23, PM_REMOVE))
+        delete reinterpret_cast<std::pair<bool, std::wstring>*>(pending.lParam);
     if (m_timer_id && m_hMsgWnd) {
         KillTimer(m_hMsgWnd, m_timer_id);
         m_timer_id = 0;
@@ -860,6 +955,7 @@ void App::RenderTaskbar(HWND hwnd) {
     m_taskbar_renderer->SetFont(view.font_family,static_cast<float>(view.font_size),view.font_bold);
     const auto& data = m_telemetry->GetLatestData();
     auto enabled_items = view.GetEnabledItemsSorted();
+    FilterMetricsForHardware(enabled_items, data.has_dedicated_gpu);
 
     m_text_renderer->SetThresholds(view);
     auto render_items = m_text_renderer->PrepareItems(data, enabled_items, view.thermal_colors,
@@ -1102,6 +1198,10 @@ void App::OnMenuCommand(UINT cmd_id) {
             if (m_settings_window) {
                 m_settings_window->Show(*m_settings);
                 RequestDetailedUsageAsync(UsageTimeRange::Today, UsageNetworkScope::ActiveOnly, false);
+                if (m_latest_update.update_available && !m_update_prompt_shown) {
+                    m_update_prompt_shown = true;
+                    PromptAndInstallUpdate();
+                }
             }
             break;
 

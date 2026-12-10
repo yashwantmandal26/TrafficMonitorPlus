@@ -4,8 +4,13 @@ if (!(Test-Path -LiteralPath "$source/TrafficMonitorPlus.exe")) { throw 'Extract
 $target = Join-Path $env:LOCALAPPDATA 'Programs/TrafficMonitorPlus'
 if (Get-Process TrafficMonitorPlus -ErrorAction SilentlyContinue) { throw 'Exit TrafficMonitorPlus from its tray menu, then retry installation.' }
 New-Item -ItemType Directory -Path $target -Force | Out-Null
-foreach ($file in @('TrafficMonitorPlus.exe', 'TrafficMonitorPlus.exe.config', 'OpenHardwareMonitorApi.dll', 'LibreHardwareMonitorLib.dll', 'HidSharp.dll', 'README.md', 'THIRD_PARTY_NOTICES.md', 'uninstall.bat')) {
+foreach ($file in @('TrafficMonitorPlus.exe', 'TrafficMonitorPlus.exe.config', 'OpenHardwareMonitorApi.dll', 'LibreHardwareMonitorLib.dll', 'HidSharp.dll', 'BlackSharp.Core.dll', 'DiskInfoToolkit.dll', 'RAMSPDToolkit-NDD.dll', 'System.Buffers.dll', 'System.Memory.dll', 'System.Numerics.Vectors.dll', 'System.Runtime.CompilerServices.Unsafe.dll', 'System.Threading.AccessControl.dll', 'README.md', 'THIRD_PARTY_NOTICES.md', 'uninstall.bat')) {
     Copy-Item -LiteralPath (Join-Path $source $file) -Destination $target -Force
+}
+$pawnSetup = Join-Path $source 'prerequisites/PawnIO_setup.exe'
+$pawnSys = Join-Path $env:ProgramFiles 'PawnIO\PawnIO.sys'
+if ((Test-Path -LiteralPath $pawnSetup) -and !(Test-Path -LiteralPath $pawnSys)) {
+    Start-Process -FilePath $pawnSetup -ArgumentList '-install -silent' -Verb RunAs -Wait
 }
 Copy-Item -LiteralPath (Join-Path $source 'licenses') -Destination $target -Recurse -Force
 New-Item -ItemType Directory -Path (Join-Path $target 'scripts') -Force | Out-Null

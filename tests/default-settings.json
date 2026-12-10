@@ -18,7 +18,7 @@
     "frequency_color_threshold_ghz": 5,
     "gpu_color_threshold": 90,
     "hide_on_fullscreen": true,
-    "item_spacing": 5,
+    "item_spacing": -2,
     "items": {
         "battery_wattage": {
             "enabled": false,
@@ -61,7 +61,7 @@
             "font_size": 0,
             "label_gap": 0,
             "offset_x": 0,
-            "order": 1,
+            "order": 0,
             "show_unit": true,
             "value_width": 0
         },
@@ -70,7 +70,7 @@
             "font_size": 0,
             "label_gap": 0,
             "offset_x": 0,
-            "order": 5,
+            "order": 6,
             "show_unit": true,
             "value_width": 0
         },
@@ -84,11 +84,11 @@
             "value_width": 0
         },
         "ram_usage": {
-            "enabled": false,
+            "enabled": true,
             "font_size": 0,
             "label_gap": 0,
-            "offset_x": 0,
-            "order": 4,
+            "offset_x": -7,
+            "order": 5,
             "show_unit": true,
             "value_width": 0
         },
@@ -97,7 +97,7 @@
             "font_size": 0,
             "label_gap": 0,
             "offset_x": 0,
-            "order": 0,
+            "order": 1,
             "show_unit": true,
             "value_width": 0
         }
@@ -110,7 +110,7 @@
     "speed_unit": "auto",
     "speed_unit_bits": false,
     "stat_value_gap": 0,
-    "taskbar_offset_x": 11,
+    "taskbar_offset_x": 8,
     "taskbar_offset_y": 2,
     "temp_alert_threshold": 90,
     "theme": "auto",

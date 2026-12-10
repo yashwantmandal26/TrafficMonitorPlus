@@ -35,6 +35,9 @@ public:
     std::function<bool(const fs::path&,const NetworkUsageReport&)> on_export_detailed_usage;
     std::function<void()> on_open_history, on_sensor_status;
     std::function<void()> on_repair_startup;
+    std::function<void()> on_check_or_install_update;
+    std::function<std::wstring()> available_update_version;
+    std::function<bool()> update_in_progress;
     std::function<bool()> startup_status;
     std::function<std::wstring()> history_status;
     std::function<bool()> is_native_windows_usage;
