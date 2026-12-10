@@ -4,7 +4,7 @@ A lightweight Windows taskbar monitor with **Quick Panel**, live per-app network
 
 ## Download and install
 
-[**Download Setup EXE (recommended)**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.3-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.3-windows-x64.zip) · [All releases](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases)
+[**Download Setup EXE (recommended)**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.4-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.4-windows-x64.zip) · [All releases](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases)
 
 ### Quick install via PowerShell or CMD
 
@@ -22,7 +22,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubus
 
 ### Manual Setup EXE
 
-1. Download **TrafficMonitorPlus-2.0.3-Setup-x64.exe** from the latest release.
+1. Download **TrafficMonitorPlus-2.0.4-Setup-x64.exe** from the latest release.
 2. Run the setup wizard and approve the Windows administrator prompt. The required Microsoft Visual C++ runtime is bundled.
 3. Launch TrafficMonitorPlus from the Start menu. Click the taskbar monitor to open Quick Panel; right-click for Settings and Exit.
 

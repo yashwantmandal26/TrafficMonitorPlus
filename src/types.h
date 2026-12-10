@@ -10,7 +10,7 @@ namespace tmp {
 // ─── Version ───────────────────────────────────────────
 constexpr int VERSION_MAJOR = 2;
 constexpr int VERSION_MINOR = 0;
-constexpr int VERSION_PATCH = 3;
+constexpr int VERSION_PATCH = 4;
 constexpr const wchar_t* APP_NAME       = L"TrafficMonitorPlus";
 constexpr const wchar_t* APP_MUTEX_NAME = L"Global\\TrafficMonitorPlus_SingleInstance";
 constexpr const wchar_t* CONFIG_FILE    = L"config.json";

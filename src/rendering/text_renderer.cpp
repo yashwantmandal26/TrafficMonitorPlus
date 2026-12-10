@@ -211,14 +211,25 @@ std::vector<RenderItem> TextRenderer::PrepareItems(
         // Slots depend only on configuration/font, never on live values.
         const auto label = item == DisplayItem::GpuUsage && config.custom_label.empty() ? L"dGPU:" : ri.label;
         ri.label_width = label.empty() ? 0 : m_renderer->MeasureText(label).width + 2;
-        const wchar_t* sample = item_show_unit ? L"100%" : L"100";
+        const wchar_t* sample = item_show_unit ? L"99%" : L"99";
         switch (item) {
-            case DisplayItem::DownloadSpeed: case DisplayItem::UploadSpeed: sample = item_show_unit ? (m_compact_speed&&!m_speed_bits&&m_speed_unit==L"auto"?L"999.9M/s":L"999.9GB/s") : L"999.9"; break;
-            case DisplayItem::CpuTemp: case DisplayItem::GpuTemp: sample = item_show_unit ? L"100.0°C" : L"100.0"; break;
-            case DisplayItem::BatteryWattage: sample = item_show_unit ? L"-999.9W" : L"-999.9"; break;
+            case DisplayItem::DownloadSpeed: case DisplayItem::UploadSpeed: sample = item_show_unit ? (m_compact_speed&&!m_speed_bits&&m_speed_unit==L"auto"?L"99.9M/s":L"99.9MB/s") : L"99.9"; break;
+            case DisplayItem::CpuTemp: case DisplayItem::GpuTemp: sample = item_show_unit ? L"99\u00B0C" : L"99"; break;
+            case DisplayItem::BatteryWattage: sample = item_show_unit ? L"-99.9W" : L"-99.9"; break;
             case DisplayItem::CpuFrequency: sample = item_show_unit ? L"9.99GHz" : L"9.99"; break;
         }
         ri.value_width = config.value_width ? static_cast<float>(config.value_width) : std::ceil(m_renderer->MeasureText(sample).width) + 2;
+        ri.value_font_size = ri.font_size;
+        if (config.value_width == 0 && !ri.value.empty()) {
+            const float max_text_w = (std::max)(1.0f, ri.value_width - 1.5f);
+            float measured_val_w = m_renderer->MeasureText(ri.value).width;
+            while (measured_val_w > max_text_w && ri.value_font_size > 6.0f) {
+                ri.value_font_size = (std::max)(6.0f, ri.value_font_size - 0.5f);
+                m_renderer->SetFont(m_family, ri.value_font_size, m_bold);
+                measured_val_w = m_renderer->MeasureText(ri.value).width;
+            }
+            m_renderer->SetFont(m_family, ri.font_size, m_bold);
+        }
         ri.width = ri.label_width + (ri.label.empty() ? 0.0f : ri.label_gap) + ri.value_width;
         ri.height = m_renderer->MeasureText(L"Ag").height;
 
@@ -234,7 +245,14 @@ void TextRenderer::DrawItem(const RenderItem& item, float x, float y, float labe
     const float draw_x = x + item.offset_x;
     if (!item.label.empty()) m_renderer->DrawText(item.label, draw_x, y, item.label_color);
     const float val_x = draw_x + label_width + (item.label.empty() ? 0.0f : item.label_gap);
-    m_renderer->DrawText(item.value, D2D1::RectF(val_x, y,
+    const float vfont = item.value_font_size > 0.0f ? item.value_font_size : item.font_size;
+    float val_y = y;
+    if (vfont < item.font_size) {
+        m_renderer->SetFont(m_family, vfont, m_bold);
+        const float vh = m_renderer->MeasureText(item.value).height;
+        val_y = y + (std::max)(0.0f, (item.height - vh) * 0.5f);
+    }
+    m_renderer->DrawText(item.value, D2D1::RectF(val_x, val_y,
         val_x + item.value_width, y + item.height + 2), item.value_color);
     m_renderer->SetFont(m_family, m_base_size, m_bold);
 }
@@ -307,8 +325,13 @@ float TextRenderer::RenderStackedImpl(const std::vector<RenderItem>& items,float
         const float width=(std::max)(std::ceil(measured)+2,item.value_width);
         const float draw_x = current + item.offset_x;
         m_renderer->DrawText(label,draw_x+(width-m_renderer->MeasureText(label).width)/2,y,item.label_color);
-        const float value_x=draw_x+(std::max)(0.0f,(width-m_renderer->MeasureText(item.value).width)/2);
-        m_renderer->DrawText(item.value,D2D1::RectF(value_x,y+row_height,draw_x+width,y+row_height+item.height+2),item.value_color);
+        const float vfont = item.value_font_size > 0.0f ? item.value_font_size : item.font_size;
+        m_renderer->SetFont(m_family, vfont, m_bold);
+        const float value_w = m_renderer->MeasureText(item.value).width;
+        const float value_h = m_renderer->MeasureText(item.value).height;
+        const float val_y = y + row_height + (vfont < item.font_size ? (std::max)(0.0f, (item.height - value_h) * 0.5f) : 0.0f);
+        const float value_x=draw_x+(std::max)(0.0f,(width-value_w)/2);
+        m_renderer->DrawText(item.value,D2D1::RectF(value_x,val_y,draw_x+width,y+row_height+item.height+2),item.value_color);
         m_hit_items.push_back({item.item, D2D1::RectF(draw_x, y, draw_x + width, y + row_height + item.height + 2)});
         end=(std::max)(end,draw_x+width);current+=(std::max)(1.0f,item.offset_x+width+spacing);
     }
@@ -388,10 +411,10 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
             float temp_x_offset=0.0f,temp_width=0.0f;
             for(size_t row=0;row<draw_rows.size();++row){
                 const auto& item=draw_rows[row];
-                const float eff_val_w=(std::max)({item.value_width,std::ceil(m_renderer->MeasureText(item.value).width)+1.0f});
+                const float eff_val_w=item.value_width;
                 float row_extent=item.offset_x+label+(item.label.empty()?0.0f:item.label_gap)+eff_val_w;
                 if(row==0&&item.item==DisplayItem::CpuUsage&&cpu_temp_inline){
-                    const float eff_temp_w=(std::max)({cpu_temp_inline->value_width,std::ceil(m_renderer->MeasureText(cpu_temp_inline->value).width)+1.0f});
+                    const float eff_temp_w=cpu_temp_inline->value_width;
                     temp_width=cpu_temp_inline->label_width+(cpu_temp_inline->label.empty()?0.0f:cpu_temp_inline->label_gap)+eff_temp_w;
                     temp_x_offset=row_extent+inline_gap;
                     row_extent=temp_x_offset+temp_width;
@@ -419,7 +442,7 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
             m_hit_items.push_back({item.item,D2D1::RectF(current+item.offset_x,y,current+cpu_extent,y+item.height+2)});
             RenderItem inline_temp=*cpu_temp_inline;
             inline_temp.offset_x=0.0f;
-            const float eff_temp_w=(std::max)({inline_temp.value_width,std::ceil(m_renderer->MeasureText(inline_temp.value).width)+1.0f});
+            const float eff_temp_w=inline_temp.value_width;
             const float temp_width=inline_temp.label_width+(inline_temp.label.empty()?0.0f:inline_temp.label_gap)+eff_temp_w;
             const float temp_x=current+cpu_extent+inline_gap;
             DrawItem(inline_temp,temp_x,y,inline_temp.label_width);

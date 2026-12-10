@@ -21,10 +21,10 @@ struct Settings {
     bool thermal_colors = true;
     bool show_unit_signs = true;
     int stat_value_gap = 0;
-    int item_spacing = -2;
+    int item_spacing = 6;
     int vertical_margin = 2;
-    int taskbar_offset_x = 8;
-    int taskbar_offset_y = 2;
+    int taskbar_offset_x = 12;
+    int taskbar_offset_y = 3;
     std::map<DisplayItem, COLORREF> custom_label_colors;  // empty = use theme defaults
     std::map<DisplayItem, COLORREF> custom_value_colors;
     COLORREF background_color = RGB(0, 0, 0); // 0,0,0 = transparent/auto

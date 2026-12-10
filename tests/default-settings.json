@@ -18,7 +18,7 @@
     "frequency_color_threshold_ghz": 5,
     "gpu_color_threshold": 90,
     "hide_on_fullscreen": true,
-    "item_spacing": -2,
+    "item_spacing": 6,
     "items": {
         "battery_wattage": {
             "enabled": false,
@@ -110,8 +110,8 @@
     "speed_unit": "auto",
     "speed_unit_bits": false,
     "stat_value_gap": 0,
-    "taskbar_offset_x": 8,
-    "taskbar_offset_y": 2,
+    "taskbar_offset_x": 12,
+    "taskbar_offset_y": 3,
     "temp_alert_threshold": 90,
     "theme": "auto",
     "thermal_colors": true,

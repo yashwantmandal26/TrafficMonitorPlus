@@ -38,7 +38,31 @@ int main() {
         for(double speed:{0.0,99.95*1024,999.99*1024,99.95*1024*1024,999.9*1024*1024,10.0*1024*1024*1024}) {
             auto sample=low;sample.download_bytes_per_sec=speed;
             auto prepared=text.PrepareItems(sample,{{tmp::DisplayItem::DownloadSpeed,{true,0,L""}}},true);
+            renderer.SetFont(L"Segoe UI", prepared.front().value_font_size, true);
             if(renderer.MeasureText(prepared.front().value).width>prepared.front().value_width)++failures;
+        }
+        renderer.SetFont(L"Segoe UI",13,true);
+        // 3-digit spikes (100%, 100°C, 999.9M/s) must shrink font size to fit fixed slot width instead of expanding or overlapping.
+        {
+            auto spike3 = low;
+            spike3.cpu_usage_percent = 100.0;
+            spike3.cpu_temp_celsius = 100.0;
+            spike3.ram_usage_percent = 100.0;
+            spike3.download_bytes_per_sec = 999.9 * 1024 * 1024;
+            auto prep2 = text.PrepareItems(low, settings.GetEnabledItemsSorted(), true);
+            auto prep3 = text.PrepareItems(spike3, settings.GetEnabledItemsSorted(), true);
+            for (size_t i = 0; i < prep3.size(); ++i) {
+                if (prep3[i].value_width != prep2[i].value_width) ++failures;
+                renderer.SetFont(L"Segoe UI", prep3[i].value_font_size, true);
+                if (renderer.MeasureText(prep3[i].value).width > prep3[i].value_width) ++failures;
+                if ((prep3[i].item == tmp::DisplayItem::CpuUsage || prep3[i].item == tmp::DisplayItem::CpuTemp ||
+                     prep3[i].item == tmp::DisplayItem::RamUsage || prep3[i].item == tmp::DisplayItem::DownloadSpeed) &&
+                    prep3[i].value_font_size >= prep3[i].font_size) {
+                    std::cerr << "Expected 3-digit value to shrink font size for item " << static_cast<int>(prep3[i].item) << "\n";
+                    ++failures;
+                }
+            }
+            renderer.SetFont(L"Segoe UI",13,true);
         }
         // Explicit configured boundary checks, independent of live measurements.
         settings.cpu_alert_threshold=80;settings.gpu_color_threshold=80;

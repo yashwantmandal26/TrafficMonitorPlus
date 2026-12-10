@@ -38,7 +38,7 @@ int main() {
         check(tmp::VERSION_MAJOR == VER_MAJOR, "VERSION_MAJOR matches res/version.h");
         check(tmp::VERSION_MINOR == VER_MINOR, "VERSION_MINOR matches res/version.h");
         check(tmp::VERSION_PATCH == VER_PATCH, "VERSION_PATCH matches res/version.h");
-        check(tmp::VERSION_MAJOR == 2 && tmp::VERSION_MINOR == 0 && tmp::VERSION_PATCH == 3, "Current release version is 2.0.3");
+        check(tmp::VERSION_MAJOR == 2 && tmp::VERSION_MINOR == 0 && tmp::VERSION_PATCH == 4, "Current release version is 2.0.4");
 
         // Verify manifest contains matching version
         std::ifstream manifest("res/app.manifest");
@@ -48,13 +48,13 @@ int main() {
         std::string line;
         bool found_manifest_ver = false;
         while (std::getline(manifest, line)) {
-            if (line.find("version=\"2.0.3.0\"") != std::string::npos) {
+            if (line.find("version=\"2.0.4.0\"") != std::string::npos) {
                 found_manifest_ver = true;
                 break;
             }
         }
-        check(found_manifest_ver, "app.manifest specifies version 2.0.3.0");
-        check(!tmp::Updater::IsNewerVersion(L"v1.86",2,0,3), "Public legacy 1.86 does not supersede 2.0.3");
+        check(found_manifest_ver, "app.manifest specifies version 2.0.4.0");
+        check(!tmp::Updater::IsNewerVersion(L"v1.86",2,0,4), "Public legacy 1.86 does not supersede 2.0.4");
 
         // Verify Release JSON & SHA256SUMS parsing + URL trust check
         const std::string release_json = R"({

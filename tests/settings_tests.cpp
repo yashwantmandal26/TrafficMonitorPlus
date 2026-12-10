@@ -64,8 +64,8 @@ int main() {
     check(nlohmann::json::parse(actualFile,nullptr,false) == nlohmann::json::parse(expectedFile,nullptr,false),
         "every factory default matches the saved user configuration");
     actualFile.close(); expectedFile.close();
-    check(defaults.poll_interval_ms == 1000 && defaults.taskbar_offset_x == 8 && defaults.taskbar_offset_y == 2 &&
-        defaults.item_spacing == -2 && !defaults.font_bold && defaults.font_size == 13 &&
+    check(defaults.poll_interval_ms == 1000 && defaults.taskbar_offset_x == 12 && defaults.taskbar_offset_y == 3 &&
+        defaults.item_spacing == 6 && !defaults.font_bold && defaults.font_size == 13 &&
         defaults.layout == tmp::LayoutDirection::AutoCompact && defaults.GetEnabledItemsSorted().size() == 7 &&
         defaults.items.at(tmp::DisplayItem::RamUsage).enabled &&
         defaults.items.at(tmp::DisplayItem::RamUsage).offset_x == -7, "fresh install restores the complete saved preset");

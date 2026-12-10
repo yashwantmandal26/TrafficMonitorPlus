@@ -21,7 +21,7 @@ struct RenderItem {
     D2D1_COLOR_F  label_color{};
     D2D1_COLOR_F  value_color{};
     float         width = 0.0f;  // total measured width (label + label_gap + value)
-    float label_width = 0, value_width = 0, height = 0, font_size = 0;
+    float label_width = 0, value_width = 0, height = 0, font_size = 0, value_font_size = 0;
     float label_gap = 0, offset_x = 0;
     bool show_unit = true;
 };
