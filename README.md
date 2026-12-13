@@ -1,28 +1,34 @@
 # TrafficMonitorPlus
 
-A lightweight Windows taskbar monitor with **Quick Panel**, live per-app network traffic, CPU/RAM/GPU readings and storage information.
+A Windows taskbar monitor for live network speed, CPU, GPU, and memory. Open **Quick Panel** for per-app activity, processes, and storage without leaving the taskbar.
 
 ## Download and install
 
-[**Download Setup EXE (recommended)**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.4-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest/download/TrafficMonitorPlus-2.0.4-windows-x64.zip) · [All releases](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases)
+[**Download 2.0.5 Setup EXE**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.5/TrafficMonitorPlus-2.0.5-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.5/TrafficMonitorPlus-2.0.5-windows-x64.zip) · [SHA-256 checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.5/SHA256SUMS.txt) · [Release notes](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.5)
 
 ### Quick install via PowerShell or CMD
 
-Install the latest signed-checksum-verified Setup EXE in one command (approve the Windows UAC prompt when shown):
+These commands download the latest stable Setup EXE from GitHub, compare it with the release's SHA-256 checksum, and run the installer. Approve the Windows UAC prompt when shown.
 
-**PowerShell:**
+**PowerShell**
 ```powershell
 irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1 | iex
 ```
 
-**Command Prompt (CMD):**
+**Command Prompt (CMD)**
 ```cmd
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1 | iex"
 ```
 
+To save the 2.0.5 installer to the current directory, run this in either shell.
+
+```cmd
+curl.exe --fail --location --remote-name https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.5/TrafficMonitorPlus-2.0.5-Setup-x64.exe
+```
+
 ### Manual Setup EXE
 
-1. Download **TrafficMonitorPlus-2.0.4-Setup-x64.exe** from the latest release.
+1. Download **TrafficMonitorPlus-2.0.5-Setup-x64.exe** from the release.
 2. Run the setup wizard and approve the Windows administrator prompt. The required Microsoft Visual C++ runtime is bundled.
 3. Launch TrafficMonitorPlus from the Start menu. Click the taskbar monitor to open Quick Panel; right-click for Settings and Exit.
 
@@ -30,25 +36,53 @@ Requires **Windows 10 version 1809 or later / Windows 11, x64**. Native ARM64 an
 
 ### Portable option
 
-Extract the **entire ZIP**. Keep the application, its `.exe.config`, and all three sensor DLLs together. If the Microsoft Visual C++ x64 runtime is not installed, run the signed installer in `prerequisites` first. Launch `TrafficMonitorPlus.exe`, or use `install.bat` for the legacy per-user installation method.
+Extract the **entire ZIP** so the application, its `.exe.config`, and bundled libraries stay together. If the Microsoft Visual C++ x64 runtime is missing, run the signed runtime installer in `prerequisites` first. Launch `TrafficMonitorPlus.exe`, or use `install.bat` for per-user installation.
 
 ### Uninstall and upgrades
 
 Use Windows **Installed apps → TrafficMonitorPlus → Uninstall** for the Setup version. The installer upgrades the same installation directory. Exit the running app before manually replacing portable files. User settings and history are retained in `%LOCALAPPDATA%\TrafficMonitorPlus`; the installer does not replace them with another user's configuration.
 
-## Quick Panel
+## Features
 
-- **Overview:** All activity, Network and CPU & RAM filters.
-- **Processes:** live CPU/memory sorting and process IDs.
-- **Storage:** drive capacities, free space and click-to-open.
-- Visible scrollbar with wheel, thumb drag, arrows, Page Up/Page Down and Home/End. Header and action buttons stay fixed.
-- Uploading/downloading rows show current app speeds. Their **×** buttons open a confirmation; browser process groups and specific Windows services are verified before closing/stopping.
-- Daily per-app totals use Windows records when available, with clearly labelled **tracked since** history otherwise. Traffic from before tracking started is not invented.
-- Pin keeps the panel open. Esc closes it. `Win + Shift + M` opens Quick Panel.
-- Devices without a dedicated GPU display `GPU:` instead of `iGPU:` or `dGPU:` (dedicated/hybrid GPU systems show `iGPU:`/`dGPU:` for the active adapter).
-- Temperatures use exponential smoothing with 30-second peak tooltips.
+- See live upload and download rates, CPU and GPU load and temperatures, and RAM usage. Auto Compact uses consistent column gaps and leaves space beside the notification area.
+- Follow Windows taskbar auto-hide and recover the widget after Explorer rebuilds the taskbar, the computer wakes, or display scaling changes. Configure separate hiding for fullscreen apps.
+- Hover over the taskbar monitor for today's download, upload, and combined totals. Daily per-app totals use Windows records when available and show **tracked since** when using locally tracked history.
+- Open Quick Panel with a click or `Win + Shift + M`. Filter the Overview by activity, network, or CPU and RAM. Pin the panel to keep it open or press `Esc` to close it.
+- In Processes, sort by CPU, GPU, or memory and see process IDs. Close eligible apps after confirmation. In Storage, check drive capacity and free space or click to open a drive.
+- Customize the layout, position, labels, units, colors, alerts, and Windows startup. Preview widget changes in Settings before applying them.
+- See smoothed temperature readings with 30-second peaks in tooltips. Some sensors and live per-app traffic require administrator access, and sensor availability depends on the hardware. [Measurement details](docs/TELEMETRY_ACCURACY.md).
 
-Live per-app traffic and some hardware sensors need administrator access. Protected system processes and failed service stop requests are reported rather than bypassed. Temperatures and battery power can be unavailable on unsupported hardware. [Measurement details](docs/TELEMETRY_ACCURACY.md).
+## Screenshots
+
+### Taskbar monitor
+
+Live network speed and hardware readings beside the Windows notification area.
+
+![Taskbar monitor showing upload and download speeds, CPU and GPU readings, and RAM usage](docs/screenshots/taskbar-monitor.png)
+
+### Daily data usage hover card
+
+Hover over the monitor to see today's downloaded, uploaded, and combined data.
+
+![Daily data usage hover card showing download, upload, and combined totals](docs/screenshots/daily-data-usage-hover.png)
+
+### Quick Panel Processes
+
+Sort processes by CPU, GPU, or memory. The screenshot shows the memory view with process IDs, usage, and close controls.
+
+![Quick Panel Processes tab sorted by memory usage](docs/screenshots/quick-panel-processes.png)
+
+### Taskbar display menu
+
+Right-click the monitor to toggle individual readings, open Settings, or exit.
+
+![Taskbar context menu with checkmarks for enabled readings](docs/screenshots/taskbar-display-menu.png)
+
+### Settings overview
+
+Preview the widget and check current readings, startup, and fullscreen behavior. Use the sidebar to adjust more options.
+
+![Settings overview showing the widget preview, daily data, CPU temperature, and quick settings](docs/screenshots/settings-overview.png)
 
 ## Build from source
 
@@ -62,11 +96,11 @@ ctest --test-dir out -C Release --output-on-failure
 
 To build both the Setup EXE and portable ZIP, install Inno Setup 6 and run `./scripts/package-release.ps1`. This verifies the bundled Microsoft runtime signature and writes release packages plus `SHA256SUMS.txt` to `dist`.
 
-GitHub Actions builds on `windows-2022`, runs deterministic tests and smoke-tests the generated installer/uninstaller before adding assets to a tagged draft release. Desktop/compositor tests carry the `desktop` label and require an interactive Windows desktop; CI uses `ctest -LE desktop` and does not claim those checks passed.
+GitHub Actions builds on `windows-2022`, runs automated tests, and smoke-tests installation and uninstallation before uploading tagged release assets. Run the `desktop`-labelled compositor and taskbar tests in an interactive Windows session.
 
 ## Validation and licensing
 
-[Version 2.0.0 release notes and limitations](docs/RELEASE_2.0.0.md). This release has not been certified across every Windows/hardware combination. The most recent local full test run passed 18/19; the separate taskbar/fullscreen interaction fixture failed. New network close/cancel and PID identity tests passed using only test-owned child processes.
+The taskbar, layout, and rendering regression tests were run on Windows 11 x64. Windows 10 runtime validation remains pending. [Release validation checklist](RELEASE_VALIDATION.md).
 
 [Project license](LICENSE) · [Copyright notice](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Bundled dependency licenses](licenses/).
 

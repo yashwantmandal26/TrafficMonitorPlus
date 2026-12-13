@@ -52,6 +52,14 @@ int main() {
     { std::ofstream out(path); out << R"({"stealth_mode":true,"items":{"network_ping":{"enabled":true},"display_hz":{"enabled":true},"cpu_frequency":{"enabled":true}}})"; }
     loaded = tmp::Settings::LoadFromFile(path);
     check(loaded.items.size() == tmp::DISPLAY_ITEM_COUNT && loaded.items[tmp::DisplayItem::CpuFrequency].enabled, "removed features migrate by key");
+    { std::ofstream out(path); out << R"({"item_spacing":6,"items":{"ram_usage":{"enabled":true,"offset_x":-7}}})"; }
+    loaded = tmp::Settings::LoadFromFile(path);
+    check(loaded.item_spacing == 3 && loaded.items.at(tmp::DisplayItem::RamUsage).offset_x == 0,
+        "legacy compact spacing and RAM defaults migrate");
+    loaded.item_spacing = 6;
+    loaded.items.at(tmp::DisplayItem::RamUsage).offset_x = -7;
+    check(loaded.SaveToFile(path) && tmp::Settings::LoadFromFile(path) == loaded,
+        "explicit spacing and RAM offset choices round trip");
     { std::ofstream out(path); out << R"({"font_size":999,"poll_interval_ms":-2,"widget_opacity":200})"; }
     loaded = tmp::Settings::LoadFromFile(path);
     check(loaded.font_size == 40 && loaded.poll_interval_ms == 500 && loaded.widget_opacity == 100, "range validation");
@@ -65,10 +73,10 @@ int main() {
         "every factory default matches the saved user configuration");
     actualFile.close(); expectedFile.close();
     check(defaults.poll_interval_ms == 1000 && defaults.taskbar_offset_x == 12 && defaults.taskbar_offset_y == 3 &&
-        defaults.item_spacing == 6 && !defaults.font_bold && defaults.font_size == 13 &&
+        defaults.item_spacing == 3 && !defaults.font_bold && defaults.font_size == 13 &&
         defaults.layout == tmp::LayoutDirection::AutoCompact && defaults.GetEnabledItemsSorted().size() == 7 &&
         defaults.items.at(tmp::DisplayItem::RamUsage).enabled &&
-        defaults.items.at(tmp::DisplayItem::RamUsage).offset_x == -7, "fresh install restores the complete saved preset");
+        defaults.items.at(tmp::DisplayItem::RamUsage).offset_x == 0, "fresh install restores the complete saved preset");
     fs::remove_all(dir);
     return failures ? 1 : 0;
 }

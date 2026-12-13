@@ -240,7 +240,7 @@ std::vector<RenderItem> TextRenderer::PrepareItems(
     return result;
 }
 
-void TextRenderer::DrawItem(const RenderItem& item, float x, float y, float label_width) {
+void TextRenderer::DrawItem(const RenderItem& item, float x, float y, float label_width, bool align_value_right) {
     m_renderer->SetFont(m_family, item.font_size, m_bold);
     const float draw_x = x + item.offset_x;
     if (!item.label.empty()) m_renderer->DrawText(item.label, draw_x, y, item.label_color);
@@ -252,7 +252,11 @@ void TextRenderer::DrawItem(const RenderItem& item, float x, float y, float labe
         const float vh = m_renderer->MeasureText(item.value).height;
         val_y = y + (std::max)(0.0f, (item.height - vh) * 0.5f);
     }
-    m_renderer->DrawText(item.value, D2D1::RectF(val_x, val_y,
+    // Compact columns share a trailing edge while their reserved widths stay stable.
+    const float value_inset = align_value_right
+        ? (std::max)(0.0f, item.value_width - m_renderer->MeasureText(item.value).width - 1.0f)
+        : 0.0f;
+    m_renderer->DrawText(item.value, D2D1::RectF(val_x + value_inset, val_y,
         val_x + item.value_width, y + item.height + 2), item.value_color);
     m_renderer->SetFont(m_family, m_base_size, m_bold);
 }
@@ -424,7 +428,7 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
             width=max_extent;
             for(size_t row=0;row<draw_rows.size();++row){
                 const float ry=y+row*row_height;
-                DrawItem(draw_rows[row],current,ry,label);
+                DrawItem(draw_rows[row],current,ry,label,true);
                 if(row==0&&draw_rows[row].item==DisplayItem::CpuUsage&&cpu_temp_inline){
                     m_hit_items.push_back({draw_rows[row].item,D2D1::RectF(current+draw_rows[row].offset_x,ry,current+temp_x_offset-inline_gap,ry+draw_rows[row].height+2)});
                     RenderItem inline_temp=*cpu_temp_inline;
@@ -437,7 +441,7 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
             }
         }else if(two_rows&&group.size()==1&&group[0].item==DisplayItem::CpuUsage&&cpu_temp_inline){
             const auto& item=group[0];
-            DrawItem(item,current,y,item.label_width);
+            DrawItem(item,current,y,item.label_width,true);
             const float cpu_extent=item.offset_x+item.width;
             m_hit_items.push_back({item.item,D2D1::RectF(current+item.offset_x,y,current+cpu_extent,y+item.height+2)});
             RenderItem inline_temp=*cpu_temp_inline;

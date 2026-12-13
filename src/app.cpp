@@ -429,6 +429,7 @@ bool App::CreateMessageWindow() {
         // A desktop shortcut running without elevation may request that this
         // elevated instance show Settings. No settings or exit command is exposed.
         ChangeWindowMessageFilterEx(m_hMsgWnd,RegisterWindowMessageW(SHOW_SETTINGS_MESSAGE),MSGFLT_ALLOW,nullptr);
+        ChangeWindowMessageFilterEx(m_hMsgWnd,RegisterWindowMessageW(L"TaskbarCreated"),MSGFLT_ALLOW,nullptr);
     }
     return (m_hMsgWnd != nullptr);
 }
@@ -443,11 +444,17 @@ LRESULT CALLBACK App::MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
         if (app.m_tray) app.m_tray->Restore();
         if (app.m_taskbar) {
             app.m_taskbar->UpdatePosition();
-            app.m_taskbar->Show();
+            app.m_taskbar->RestoreAfterPopup();
         }
         return 0;
     }
     switch (msg) {
+        case WM_POWERBROADCAST:
+            if (wParam == PBT_APMRESUMEAUTOMATIC && app.m_taskbar) {
+                app.m_taskbar->UpdatePosition();
+                app.m_taskbar->RestoreAfterPopup();
+            }
+            return TRUE;
         case WM_DEVICECHANGE:
             if(app.m_telemetry)app.m_telemetry->RequestAdapterRescan();
             return 0;
@@ -873,6 +880,7 @@ void App::OnTimer() {
             // the host's recovery timer from restoring the widget.
             bool show = m_settings->display_mode == DisplayMode::Taskbar;
             if (show && !m_taskbar->IsRequestedVisible()) m_taskbar->Show();
+            else if (show && !IsWindow(m_taskbar->GetHwnd())) m_taskbar->UpdatePosition();
             if (!show && m_taskbar->IsRequestedVisible()) m_taskbar->Hide();
         }
     }
@@ -1016,8 +1024,7 @@ void App::RenderTaskbar(HWND hwnd) {
     m_taskbar_hit_items = m_text_renderer->GetHitItems();
     m_taskbar_renderer->EndDraw();
 
-    // Value slots already include glyph padding. Keep just two DIPs at each edge
-    // so the last column sits close to the tray and the overlay takes less space.
+    // Keep two DIPs at each edge of the overlay. The host reserves tray clearance separately.
     int needed_width = static_cast<int>(std::ceil(rendered_width)) + 4;
     if (!m_menu_open && (needed_width > width || (width - needed_width) > 8)) {
         m_taskbar->SetContentWidth(static_cast<int>(std::ceil(needed_width * scale)));

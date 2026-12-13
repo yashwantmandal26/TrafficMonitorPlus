@@ -21,7 +21,7 @@ struct Settings {
     bool thermal_colors = true;
     bool show_unit_signs = true;
     int stat_value_gap = 0;
-    int item_spacing = 6;
+    int item_spacing = 3;
     int vertical_margin = 2;
     int taskbar_offset_x = 12;
     int taskbar_offset_y = 3;

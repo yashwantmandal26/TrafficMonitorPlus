@@ -4,14 +4,16 @@
 #include "windows/taskbar_host.h"
 #include "windows/taskbar_visibility.h"
 #include <uxtheme.h>
+#include <utility>
 
 namespace tmp {
 
 static constexpr const wchar_t* kTaskbarClassName = L"TrafficMonitorPlusTaskbar";
-static constexpr int kTaskbarXPadding = 0;
+static constexpr int kTrayPaddingDip = 8;
 static constexpr UINT kRestoreStacking=WM_APP+67;
 static constexpr UINT_PTR kVisibilityTimer = 1;
 static constexpr UINT kStableInterval = 2000;
+static constexpr UINT kAutoHideInterval = 150;
 static constexpr UINT kRecoveryInterval = 80;
 static constexpr ULONGLONG kRecoveryDuration = 1200;
 static std::map<HWINEVENTHOOK,TaskbarHost*> shell_watchers;
@@ -191,6 +193,7 @@ bool TaskbarHost::Init(HINSTANCE hinstance) {
     if (hwnd_taskbar_) {
         hwnd_notify_ = FindWindowExW(hwnd_taskbar_, nullptr, L"TrayNotifyWnd", nullptr);
     }
+    RefreshAutoHide();
 
     // Taskbar geometry
     content_height_ = 36;
@@ -260,9 +263,10 @@ bool TaskbarHost::Init(HINSTANCE hinstance) {
     // The renderer configures the visual window's redirected transparency once
     // and copies completed offscreen frames into it. Never reset LAYERED here.
 
+    WatchShell();
     RepositionInTaskbar();
     // Events handle immediate changes; a coalesced watchdog covers missed ones.
-    if (!SetVisibilityTimer(false)) {
+    if (!SetVisibilityTimer()) {
         Destroy();
         return false;
     }
@@ -270,10 +274,12 @@ bool TaskbarHost::Init(HINSTANCE hinstance) {
 }
 
 void TaskbarHost::Destroy() {
+    HideSurfaces();
     if (hwnd_) KillTimer(hwnd_, kVisibilityTimer);
     for(auto hook:{foreground_hook_,reorder_hook_,location_hook_,visibility_hook_})if(hook){shell_watchers.erase(hook);UnhookWinEvent(hook);}
-    foreground_hook_=reorder_hook_=location_hook_=visibility_hook_=nullptr;shell_process_=0;restore_pending_=false;requested_visible_=false;
+    foreground_hook_=reorder_hook_=location_hook_=visibility_hook_=nullptr;restore_pending_=false;requested_visible_=false;
     visibility_interval_=0;recovery_until_=0;
+    next_watchdog_=0;auto_hide_=false;taskbar_monitor_=nullptr;observed_taskbar_rc_={};
     last_target_x_=-999999;last_target_y_=-999999;last_width_=-1;last_height_=-1;
     if (tooltip_) { DestroyWindow(tooltip_); tooltip_ = nullptr; }
     if (tooltip_font_) { DeleteObject(tooltip_font_); tooltip_font_ = nullptr; }
@@ -317,20 +323,20 @@ void TaskbarHost::SetUsageTooltip(const std::wstring& text) {
 void TaskbarHost::Show() {
     requested_visible_=true;
     RestoreAfterPopup();
-    if (hwnd_) {
-        RepositionInTaskbar();
-        if(!CanDisplayWithTaskbar()){ShowWindow(input_hwnd_,SW_HIDE);ShowWindow(hwnd_,SW_HIDE);return;}
-        ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
-        ShowWindow(input_hwnd_, SW_SHOWNOACTIVATE);
-    }
+    UpdatePosition();
 }
 
 void TaskbarHost::Hide() {
     requested_visible_=false;
-    if (hwnd_) {
-        ShowWindow(input_hwnd_, SW_HIDE);
-        ShowWindow(hwnd_, SW_HIDE);
-    }
+    HideSurfaces();
+    SetVisibilityTimer();
+}
+
+void TaskbarHost::HideSurfaces() {
+    if (IsWindowVisible(input_hwnd_)) ShowWindow(input_hwnd_, SW_HIDE);
+    if (IsWindowVisible(tooltip_)) SendMessageW(tooltip_, TTM_POP, 0, 0);
+    if (std::exchange(tracking_hover_, false) && on_hover_leave) on_hover_leave();
+    if (IsWindowVisible(hwnd_)) ShowWindow(hwnd_, SW_HIDE);
 }
 
 bool TaskbarHost::IsVisible() const {
@@ -358,12 +364,14 @@ void TaskbarHost::SetContentHeight(int height) {
 }
 
 void TaskbarHost::UpdatePosition() {
-    // Explorer can destroy child surfaces when its taskbar is rebuilt.
-    if(hwnd_&&!IsWindow(hwnd_)){
+    // Explorer can destroy owned surfaces when its taskbar is rebuilt.
+    if(hinstance_&&(!IsWindow(hwnd_)||!IsWindow(input_hwnd_))){
         const bool requested=requested_visible_;
         const auto tooltip=tooltip_text_;
         Destroy();
-        if(Init(hinstance_)){
+        const bool initialized=Init(hinstance_);
+        requested_visible_=requested;
+        if(initialized){
             SetUsageTooltip(tooltip);
             if(requested)Show();
         }
@@ -377,22 +385,21 @@ void TaskbarHost::UpdatePosition() {
 void TaskbarHost::RestoreAfterPopup(){
     if(!hwnd_||!requested_visible_)return;
     recovery_until_=GetTickCount64()+kRecoveryDuration;
-    SetVisibilityTimer(true);
+    SetVisibilityTimer();
     if(restore_pending_)return;
     restore_pending_=true;
     if(!PostMessageW(hwnd_,kRestoreStacking,0,0))restore_pending_=false;
 }
-bool TaskbarHost::SetVisibilityTimer(bool recovering){
-    const UINT interval=recovering?kRecoveryInterval:kStableInterval;
+bool TaskbarHost::SetVisibilityTimer(){
+    if (!hwnd_) return false;
+    const bool recovering=requested_visible_&&GetTickCount64()<recovery_until_;
+    const UINT interval=recovering?kRecoveryInterval:requested_visible_&&auto_hide_?kAutoHideInterval:kStableInterval;
     if(visibility_interval_==interval)return true;
-    if(!SetCoalescableTimer(hwnd_,kVisibilityTimer,interval,nullptr,recovering?10:250))return false;
+    if(!SetCoalescableTimer(hwnd_,kVisibilityTimer,interval,nullptr,interval==kStableInterval?250:10))return false;
     visibility_interval_=interval;
     return true;
 }
-void TaskbarHost::WatchShell(DWORD process){
-    if(process==shell_process_&&foreground_hook_)return;
-    for(auto hook:{foreground_hook_,reorder_hook_,location_hook_,visibility_hook_})if(hook){shell_watchers.erase(hook);UnhookWinEvent(hook);}
-    shell_process_=process;
+void TaskbarHost::WatchShell(){
     foreground_hook_=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,ShellEvent,0,0,WINEVENT_OUTOFCONTEXT|WINEVENT_SKIPOWNPROCESS);
     // Global hooks also catch shell flyouts hosted outside Explorer, and a
     // foreground app entering/leaving fullscreen without a focus change.
@@ -402,132 +409,87 @@ void TaskbarHost::WatchShell(DWORD process){
     visibility_hook_=SetWinEventHook(EVENT_OBJECT_DESTROY,EVENT_OBJECT_HIDE,nullptr,ShellEvent,0,0,flags);
     for(auto hook:{foreground_hook_,reorder_hook_,location_hook_,visibility_hook_})if(hook)shell_watchers[hook]=this;
 }
-void CALLBACK TaskbarHost::ShellEvent(HWINEVENTHOOK hook,DWORD event,HWND window,LONG idObject,LONG,DWORD,DWORD){
+void CALLBACK TaskbarHost::ShellEvent(HWINEVENTHOOK hook,DWORD event,HWND window,LONG idObject,LONG idChild,DWORD,DWORD){
     const auto found=shell_watchers.find(hook);if(found==shell_watchers.end()||!window)return;
     auto self=found->second;
-    const bool taskbar=window==self->hwnd_taskbar_||GetAncestor(window,GA_ROOT)==self->hwnd_taskbar_;
-    bool relevant=event==EVENT_SYSTEM_FOREGROUND;
-    if(idObject==OBJID_WINDOW){
-        if(event==EVENT_OBJECT_LOCATIONCHANGE)relevant=taskbar||window==GetForegroundWindow();
-        else if(event==EVENT_OBJECT_REORDER)relevant=taskbar||window==GetDesktopWindow()||GetAncestor(window,GA_ROOT)==window;
-        else if(event>=EVENT_OBJECT_DESTROY&&event<=EVENT_OBJECT_HIDE)
-            relevant=taskbar||!IsWindow(window)||GetAncestor(window,GA_ROOT)==window;
+    if (!self->requested_visible_) return;
+    if (event == EVENT_SYSTEM_FOREGROUND) {
+        self->RestoreAfterPopup();
+        return;
     }
+    if (idObject != OBJID_WINDOW || idChild != CHILDID_SELF) return;
+
+    const HWND root = GetAncestor(window, GA_ROOT);
+    const bool taskbar = self->hwnd_taskbar_ && (window == self->hwnd_taskbar_ || root == self->hwnd_taskbar_);
+    const bool relevant = taskbar ||
+        (event == EVENT_OBJECT_LOCATIONCHANGE ? window == GetForegroundWindow() :
+            root == window || (event == EVENT_OBJECT_REORDER ? window == GetDesktopWindow() : !IsWindow(window)));
     // Coalesce bursts and defer work until the shell finishes the current event.
     if(relevant)self->RestoreAfterPopup();
 }
 
-bool TaskbarHost::CanDisplayWithTaskbar() const {
-    RECT tray{};
-    const HMONITOR screen = hwnd_taskbar_
-        ? MonitorFromWindow(hwnd_taskbar_, MONITOR_DEFAULTTONEAREST)
-        : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO monitor{sizeof(monitor)};
-    const bool has_monitor = GetMonitorInfoW(screen, &monitor) != FALSE;
+void TaskbarHost::RefreshAutoHide() {
+    APPBARDATA bar{sizeof(bar)};
+    auto_hide_ = hwnd_taskbar_ && (SHAppBarMessage(ABM_GETSTATE, &bar) & ABS_AUTOHIDE);
+}
 
-    if (hwnd_taskbar_) {
-        if (!IsWindow(hwnd_taskbar_) || !IsWindowVisible(hwnd_taskbar_) || IsWindowCloaked(hwnd_taskbar_)) {
-            return false;
-        }
-        RECT visible{};
-        if (!GetWindowRect(hwnd_taskbar_, &tray) || !has_monitor || !IntersectRect(&visible, &tray, &monitor.rcMonitor)) {
-            return false;
-        }
-        // Explorer keeps WS_VISIBLE on while an auto-hide taskbar slides offscreen.
-        const bool horizontal = (tray.right - tray.left) >= (tray.bottom - tray.top);
-        const int visible_dim = horizontal ? (visible.bottom - visible.top) : (visible.right - visible.left);
-        if (visible_dim < 10) return false;
-    }
-
+bool TaskbarHost::CanDisplayOverFullscreen(const RECT& tray, const RECT& monitor) const {
     if (!hide_on_fullscreen_) return true;
-    if (!has_monitor) return true;
-
-    if (hwnd_taskbar_) {
-        // Walk strictly above hwnd_taskbar_ in Z-order so fullscreen video/games
-        // stay hidden even if tray overflow, notifications, menus or a secondary
-        // monitor temporarily take foreground focus.
-        bool fullscreen_above_taskbar = false;
-        for (HWND w = GetWindow(hwnd_taskbar_, GW_HWNDPREV); w != nullptr; w = GetWindow(w, GW_HWNDPREV)) {
-            if (IsBlockingFullscreenWindow(w, monitor.rcMonitor, hwnd_, input_hwnd_, tooltip_, false)) {
-                fullscreen_above_taskbar = true;
-                break;
-            }
-        }
-        if (fullscreen_above_taskbar && !IsTaskbarExposedAtPoints(hwnd_taskbar_, tray)) {
-            return false;
-        }
-        const HWND foreground = GetForegroundWindow();
-        if (IsBlockingFullscreenWindow(foreground, monitor.rcMonitor, hwnd_, input_hwnd_, tooltip_, false) &&
-            !IsWindowAbove(hwnd_taskbar_, foreground) &&
-            !IsTaskbarExposedAtPoints(hwnd_taskbar_, tray)) {
-            return false;
-        }
-        return true;
-    }
-
-    for (HWND w = GetTopWindow(nullptr); w != nullptr; w = GetWindow(w, GW_HWNDNEXT)) {
-        if (IsBlockingFullscreenWindow(w, monitor.rcMonitor, hwnd_, input_hwnd_, tooltip_, false)) {
-            return false;
+    // Check above the taskbar even if a popup or a secondary monitor has focus.
+    for (HWND w = GetWindow(hwnd_taskbar_, GW_HWNDPREV); w; w = GetWindow(w, GW_HWNDPREV)) {
+        if (IsBlockingFullscreenWindow(w, monitor, hwnd_, input_hwnd_, tooltip_, false)) {
+            return IsTaskbarExposedAtPoints(hwnd_taskbar_, tray);
         }
     }
-    return true;
+    const HWND foreground = GetForegroundWindow();
+    return !IsBlockingFullscreenWindow(foreground, monitor, hwnd_, input_hwnd_, tooltip_, false) ||
+           IsWindowAbove(hwnd_taskbar_, foreground) || IsTaskbarExposedAtPoints(hwnd_taskbar_, tray);
 }
 
 void TaskbarHost::RepositionInTaskbar() {
+    if (!IsWindow(hwnd_) || !IsWindow(input_hwnd_)) return;
     const HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
     if (taskbar != hwnd_taskbar_) {
         hwnd_taskbar_ = taskbar;
         hwnd_notify_ = nullptr;
-        if(hwnd_)SetWindowLongPtrW(hwnd_,GWLP_HWNDPARENT,reinterpret_cast<LONG_PTR>(taskbar));
+        taskbar_monitor_ = nullptr;
+        SetWindowLongPtrW(hwnd_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(taskbar));
+        RefreshAutoHide();
     }
 
-    DWORD shell_process = 0;
-    if (hwnd_taskbar_) {
-        GetWindowThreadProcessId(hwnd_taskbar_, &shell_process);
-    }
-    WatchShell(shell_process);
-
-    // If taskbar is hidden (e.g. auto-hide) or covered by a fullscreen app, hide our window.
-    if (!CanDisplayWithTaskbar()) {
-        if (input_hwnd_ && IsWindowVisible(input_hwnd_)) {
-            ShowWindow(input_hwnd_, SW_HIDE);
-        }
-        if (hwnd_ && IsWindowVisible(hwnd_)) {
-            ShowWindow(hwnd_, SW_HIDE);
-        }
+    // A temporarily missing taskbar (e.g. Explorer restarting) has no overlay.
+    RECT rcTaskbar{};
+    const bool has_rect = GetWindowRect(taskbar, &rcTaskbar) != FALSE;
+    observed_taskbar_rc_ = rcTaskbar;
+    if (!has_rect || !IsWindowVisible(taskbar) || IsWindowCloaked(taskbar)) {
+        HideSurfaces();
         return;
     }
 
-    RECT rcTaskbar{};
-    if (hwnd_taskbar_) {
-        if (!GetWindowRect(hwnd_taskbar_, &rcTaskbar)) return;
-    } else {
-        MONITORINFO mi{sizeof(mi)};
-        HMONITOR hMon = MonitorFromPoint(POINT{0,0}, MONITOR_DEFAULTTOPRIMARY);
-        if (GetMonitorInfoW(hMon, &mi)) {
-            rcTaskbar = mi.rcMonitor;
-            rcTaskbar.top = rcTaskbar.bottom - 48;
-        } else {
-            rcTaskbar = RECT{0, 1032, 1920, 1080};
-        }
+    UINT dpi = GetDpiForWindow(taskbar);
+    if (!dpi) dpi = 96;
+    HMONITOR screen = MonitorFromRect(&rcTaskbar, MONITOR_DEFAULTTONULL);
+    MONITORINFO monitor{sizeof(monitor)};
+    RECT previous_overlap{};
+    // A sliding taskbar can briefly overlap an adjacent monitor more than its own.
+    if (screen != taskbar_monitor_ && taskbar_monitor_ &&
+        GetMonitorInfoW(taskbar_monitor_, &monitor) &&
+        IntersectRect(&previous_overlap, &rcTaskbar, &monitor.rcMonitor)) {
+        screen = taskbar_monitor_;
     }
+    if (!GetMonitorInfoW(screen, &monitor) ||
+        !detail::IsTaskbarFullyExposed(rcTaskbar, monitor.rcMonitor, dpi) ||
+        (requested_visible_ && !CanDisplayOverFullscreen(rcTaskbar, monitor.rcMonitor))) {
+        HideSurfaces();
+        return;
+    }
+    taskbar_monitor_ = screen;
     int taskbar_width = rcTaskbar.right - rcTaskbar.left;
     int taskbar_height = rcTaskbar.bottom - rcTaskbar.top;
     if (taskbar_width <= 0 || taskbar_height <= 0) return;
 
     content_height_ = requested_height_ > 0 ? requested_height_ : taskbar_height - 6;
     if (requested_height_ == 0 && content_height_ < 24) content_height_ = 24;
-
-    // Query DPI for taskbar window
-    UINT dpi = 96;
-    HMODULE hUser = GetModuleHandleW(L"user32.dll");
-    if (hUser) {
-        auto pGetDpi = reinterpret_cast<UINT(WINAPI*)(HWND)>(GetProcAddress(hUser, "GetDpiForWindow"));
-        if (pGetDpi) {
-            dpi = hwnd_taskbar_ ? pGetDpi(hwnd_taskbar_) : (hwnd_ ? pGetDpi(hwnd_) : 96);
-        }
-    }
-    if (dpi == 0) dpi = 96;
 
     // Refresh TrayNotifyWnd
     if (tooltip_ && tooltip_dpi_ != dpi) {
@@ -556,18 +518,19 @@ void TaskbarHost::RepositionInTaskbar() {
     }
 
     int target_x = 0;
+    const int tray_padding = MulDiv(kTrayPaddingDip, static_cast<int>(dpi), 96);
     int target_y = requested_height_ > 0
         ? rcTaskbar.bottom - content_height_
         : rcTaskbar.top + (taskbar_height - content_height_) / 2;
 
     if (has_notify) {
         // Place immediately to the left of the system tray notification area
-        target_x = rcNotify.left - content_width_ - kTaskbarXPadding;
+        target_x = rcNotify.left - content_width_ - tray_padding;
     } else {
         // Fallback for Windows 11 where TrayNotifyWnd may not report its rect:
         // Scaled estimate: ~240px tray width at 96 DPI
         int tray_width = MulDiv(240, static_cast<int>(dpi), 96);
-        target_x = rcTaskbar.right - tray_width - content_width_ - kTaskbarXPadding;
+        target_x = rcTaskbar.right - tray_width - content_width_ - tray_padding;
     }
 
     // Boundary check: do not cross left margin
@@ -590,10 +553,7 @@ void TaskbarHost::RepositionInTaskbar() {
     target_x = std::clamp(target_x, static_cast<int>(rcTaskbar.left), (std::max)(static_cast<int>(rcTaskbar.left), static_cast<int>(rcTaskbar.right) - actual_width));
     // User Y offsets may lift the widget above the taskbar. Keep it on its
     // monitor rather than clamping every requested offset into a six-pixel gap.
-    MONITORINFO monitor{sizeof(monitor)};
-    const HMONITOR hMon = hwnd_taskbar_ ? MonitorFromWindow(hwnd_taskbar_, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
-    const RECT bounds = GetMonitorInfoW(hMon, &monitor) ? monitor.rcMonitor : rcTaskbar;
-    target_y = (std::max)(static_cast<int>(bounds.top), target_y);
+    target_y = (std::max)(static_cast<int>(monitor.rcMonitor.top), target_y);
 
     const bool geom_changed = (target_x != last_target_x_ || target_y != last_target_y_ ||
                                actual_width != last_width_ || content_height_ != last_height_);
@@ -631,10 +591,8 @@ void TaskbarHost::RepositionInTaskbar() {
         last_target_y_ = target_y;
         last_width_ = actual_width;
         last_height_ = content_height_;
+        if (need_show) InvalidateRect(hwnd_, nullptr, FALSE);
     }
-
-    last_taskbar_rc_ = rcTaskbar;
-    last_notify_rc_ = rcNotify;
 }
 
 LRESULT CALLBACK TaskbarHost::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -655,14 +613,26 @@ LRESULT CALLBACK TaskbarHost::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     switch (msg) {
         case WM_TIMER:
             if (hwnd == self->hwnd_ && wp == kVisibilityTimer) {
-                if(self->requested_visible_)self->RepositionInTaskbar();
-                self->SetVisibilityTimer(GetTickCount64()<self->recovery_until_);
+                const auto now = GetTickCount64();
+                if (self->requested_visible_ && (self->visibility_interval_ == kStableInterval || now >= self->next_watchdog_)) {
+                    self->next_watchdog_ = now + kStableInterval;
+                    self->RefreshAutoHide();
+                    self->UpdatePosition();
+                } else if (self->requested_visible_ && now < self->recovery_until_) {
+                    self->UpdatePosition();
+                } else if (self->requested_visible_ && self->auto_hide_) {
+                    // Fast fallback for missed WinEvents. A stationary bar needs only a rect read.
+                    RECT tray{};
+                    if (!GetWindowRect(self->hwnd_taskbar_, &tray) ||
+                        !EqualRect(&tray, &self->observed_taskbar_rc_)) self->UpdatePosition();
+                }
+                self->SetVisibilityTimer();
             }
             return 0;
         case kRestoreStacking:
             self->restore_pending_=false;
             if(self->hwnd_&&self->requested_visible_){
-                self->RepositionInTaskbar();
+                self->UpdatePosition();
             }
             return 0;
         case WM_PAINT: {
@@ -720,9 +690,13 @@ LRESULT CALLBACK TaskbarHost::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
 
         case WM_DISPLAYCHANGE:
+        case WM_DPICHANGED:
         case WM_SETTINGCHANGE: {
-            self->RepositionInTaskbar();
-            self->RestoreAfterPopup();
+            if (hwnd == self->hwnd_) {
+                if (msg == WM_DISPLAYCHANGE) self->taskbar_monitor_ = nullptr;
+                self->next_watchdog_ = 0;
+                self->RestoreAfterPopup();
+            }
             return 0;
         }
 

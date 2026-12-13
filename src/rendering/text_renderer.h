@@ -77,7 +77,7 @@ public:
 private:
     float RenderHorizontalImpl(const std::vector<RenderItem>& items, float x, float y, float spacing, bool clear_hits);
     float RenderStackedImpl(const std::vector<RenderItem>& items, float x, float y, float spacing, float row_height, bool clear_hits);
-    void DrawItem(const RenderItem& item, float x, float y, float label_width);
+    void DrawItem(const RenderItem& item, float x, float y, float label_width, bool align_value_right = false);
     std::vector<HitItem> m_hit_items;
     std::wstring m_family;
     float m_base_size = 13;

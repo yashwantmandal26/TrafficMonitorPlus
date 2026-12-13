@@ -1,8 +1,22 @@
 #pragma once
+#include "pch.h"
 #include <string_view>
 #include <initializer_list>
 
 namespace tmp::detail {
+inline bool IsTaskbarFullyExposed(const RECT& taskbar, const RECT& monitor, UINT dpi) {
+    RECT visible{};
+    if (!IntersectRect(&visible, &taskbar, &monitor)) return false;
+
+    // Explorer can leave a thin activation strip at any edge of the monitor.
+    // Allow minor rounding at scaled display boundaries, but wait for the bar itself.
+    const LONG width = taskbar.right - taskbar.left;
+    const LONG height = taskbar.bottom - taskbar.top;
+    const LONG visible_thickness = width >= height ? visible.bottom - visible.top : visible.right - visible.left;
+    return visible_thickness >= MulDiv(10, dpi, 96) &&
+           (std::min)(width, height) - visible_thickness <= MulDiv(2, dpi, 96);
+}
+
 // Shell panels can use a monitor-sized input/dismiss surface even though only
 // the small flyout is painted. Their window bounds do not mean fullscreen video.
 inline bool IsShellSurface(std::wstring_view window_class,std::wstring_view process_name_lower={}) {

@@ -177,6 +177,26 @@ int main() {
                 ++failures;
             }
         }
+        // Auto Compact uses the same gutter between every column, including RAM.
+        {
+            const float gap = static_cast<float>(settings.item_spacing);
+            renderer.BeginDraw();
+            const float compact_width = text.RenderAutoCompact(first, 2, 1, gap, 42, 20);
+            const auto compact_hits = text.GetHitItems();
+            const float updated_width = text.RenderAutoCompact(second, 2, 1, gap, 42, 20);
+            renderer.EndDraw();
+            if (compact_hits.size() != 7 || compact_width != updated_width) {
+                std::cerr << "Compact columns must stay in place as readings change\n";
+                ++failures;
+            } else {
+                for (size_t next : {2u, 4u, 6u}) {
+                    if (std::abs(compact_hits[next].rect.left - compact_hits[next - 1].rect.right - gap) > 0.01f) {
+                        std::cerr << "Unequal compact column gap before item " << next << "\n";
+                        ++failures;
+                    }
+                }
+            }
+        }
         // Integrated-only layout: GPU usage & GPU temp filtered out; CPU + CPU temp on row 0, RAM directly below CPU on row 1.
         {
             auto igpu_defaults = tmp::Settings::GetDefaults();

@@ -18,7 +18,7 @@
     "frequency_color_threshold_ghz": 5,
     "gpu_color_threshold": 90,
     "hide_on_fullscreen": true,
-    "item_spacing": 6,
+    "item_spacing": 3,
     "items": {
         "battery_wattage": {
             "enabled": false,
@@ -87,7 +87,7 @@
             "enabled": true,
             "font_size": 0,
             "label_gap": 0,
-            "offset_x": -7,
+            "offset_x": 0,
             "order": 5,
             "show_unit": true,
             "value_width": 0
@@ -103,6 +103,7 @@
         }
     },
     "layout": "auto_compact",
+    "layout_version": 2,
     "notifications_enabled": false,
     "poll_interval_ms": 1000,
     "ram_alert_threshold": 95,

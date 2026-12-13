@@ -52,13 +52,16 @@ public:
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     static void CALLBACK ShellEvent(HWINEVENTHOOK,DWORD,HWND,LONG,LONG,DWORD,DWORD);
-    void WatchShell(DWORD process);
-    bool SetVisibilityTimer(bool recovering);
-    bool CanDisplayWithTaskbar() const;
+    void WatchShell();
+    bool SetVisibilityTimer();
+    bool CanDisplayOverFullscreen(const RECT& taskbar, const RECT& monitor) const;
+    void HideSurfaces();
+    void RefreshAutoHide();
     HWINEVENTHOOK foreground_hook_=nullptr,reorder_hook_=nullptr,location_hook_=nullptr,visibility_hook_=nullptr;
     ULONGLONG recovery_until_=0;
     UINT visibility_interval_=0;
-    DWORD shell_process_=0;
+    ULONGLONG next_watchdog_=0;
+    bool auto_hide_=false;
     bool restore_pending_=false;
     bool requested_visible_=false;
 
@@ -89,8 +92,8 @@ private:
     int       requested_height_ = 0;
     int       offset_x_ = 0, offset_y_ = 0;
     bool      class_registered_ = false;
-    RECT      last_taskbar_rc_{};
-    RECT      last_notify_rc_{};
+    HMONITOR  taskbar_monitor_ = nullptr;
+    RECT      observed_taskbar_rc_{};
 };
 
 } // namespace tmp

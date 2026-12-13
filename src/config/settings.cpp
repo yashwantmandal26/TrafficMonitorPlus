@@ -143,6 +143,7 @@ static json SettingsToJson(const Settings& s) {
         j["items"] = items_j;
     }
     j["layout"] = LayoutDirToStr(s.layout);
+    j["layout_version"] = 2;
     j["compact"] = s.compact;
 
     // Appearance
@@ -246,6 +247,14 @@ static Settings SettingsFromJson(const json& j) {
     READ_INT(taskbar_offset_x);
     READ_INT(taskbar_offset_y);
 
+    if (!j.contains("layout_version")) {
+        // Older settings files include these defaults even when the user never edited them.
+        if (s.layout == LayoutDirection::AutoCompact && s.item_spacing == 6)
+            s.item_spacing = Settings{}.item_spacing;
+        auto& ram = s.items[DisplayItem::RamUsage];
+        if (ram.offset_x == -7) ram.offset_x = 0;
+    }
+
     if (j.contains("custom_label_colors"))
         s.custom_label_colors = ColorMapFromJson(j["custom_label_colors"]);
     if (j.contains("custom_value_colors"))
@@ -348,7 +357,6 @@ Settings Settings::GetDefaults() {
     s.items[DisplayItem::GpuUsage]      = { true,  3, L"" };
     s.items[DisplayItem::CpuTemp]       = { true,  4, L"" };
     s.items[DisplayItem::RamUsage]      = { true,  5, L"" };
-    s.items[DisplayItem::RamUsage].offset_x = -7;
     s.items[DisplayItem::GpuTemp]       = { true,  6, L"" };
 
     return s;

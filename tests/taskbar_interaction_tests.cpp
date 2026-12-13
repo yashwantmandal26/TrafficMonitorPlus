@@ -110,6 +110,22 @@ int main(int argc, char** argv) {
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_WIN95_CLASSES};
     InitCommonControlsEx(&controls);
     int failures = 0;
+    using tmp::detail::IsTaskbarFullyExposed;
+    const RECT scaled_monitor{-1920, -1200, 0, 0};
+    for (const RECT bar : {RECT{-1920, -60, 0, 0}, RECT{-1920, -1200, 0, -1140},
+                           RECT{-1920, -1200, -1860, 0}, RECT{-60, -1200, 0, 0},
+                           RECT{-1920, -57, 0, 3}}) {
+        if (!IsTaskbarFullyExposed(bar, scaled_monitor, 144)) {
+            std::cerr << "An exposed taskbar was rejected\n"; ++failures;
+        }
+    }
+    for (const RECT bar : {RECT{-1920, -3, 0, 57}, RECT{-1920, -1240, 0, -1180},
+                           RECT{-1960, -1200, -1900, 0}, RECT{-20, -1200, 40, 0},
+                           RECT{-1920, 0, 0, 60}}) {
+        if (IsTaskbarFullyExposed(bar, scaled_monitor, 144)) {
+            std::cerr << "A hidden or sliding taskbar was treated as exposed\n"; ++failures;
+        }
+    }
     // Shell hosting is independent of the particular XAML/CoreWindow class.
     using tmp::detail::IsShellSurface;
     for(const auto process:{L"shellhost.exe",L"shellexperiencehost.exe",L"startmenuexperiencehost.exe",L"searchhost.exe",L"textinputhost.exe"}){
@@ -151,16 +167,18 @@ int main(int argc, char** argv) {
         host.SetContentWidth(180);
         host.Show();
         UpdateWindow(host.GetHwnd());
-        struct Search { HWND owner; HWND input; } search{host.GetHwnd(),nullptr};
-        EnumThreadWindows(GetCurrentThreadId(), [](HWND hwnd, LPARAM context)->BOOL {
-            auto& search=*reinterpret_cast<Search*>(context);
-            wchar_t name[128]{}; GetClassNameW(hwnd,name,128);
-            if(GetWindow(hwnd,GW_OWNER)==search.owner && wcscmp(name,L"TrafficMonitorPlusTaskbar")==0)
-                search.input=hwnd;
-            return TRUE;
-        }, reinterpret_cast<LPARAM>(&search));
-        HWND input = search.input;
-        if(!input)input=FindWindowExW(FindWindowW(L"Shell_TrayWnd",nullptr),nullptr,L"TrafficMonitorPlusTaskbar",L"TrafficMonitorPlus Taskbar Input");
+        const auto find_input = [&host]() {
+            struct Search { HWND owner; HWND input; } search{host.GetHwnd(),nullptr};
+            EnumThreadWindows(GetCurrentThreadId(), [](HWND hwnd, LPARAM context)->BOOL {
+                auto& search=*reinterpret_cast<Search*>(context);
+                wchar_t name[128]{}; GetClassNameW(hwnd,name,128);
+                if(GetWindow(hwnd,GW_OWNER)==search.owner && wcscmp(name,L"TrafficMonitorPlusTaskbar")==0)
+                    search.input=hwnd;
+                return TRUE;
+            }, reinterpret_cast<LPARAM>(&search));
+            return search.input;
+        };
+        HWND input = find_input();
         if (!input) {
             std::cerr << "Input surface is not above the transparent visual window\n";
             return 1;
@@ -374,11 +392,17 @@ int main(int argc, char** argv) {
             std::cerr << "Watchdog overrode explicit Hide\n"; ++failures;
         }
         host.SetOffset(0,0);host.Show();
+        DestroyWindow(input);
+        pump(2400);
+        if (!host.IsVisible() || !IsWindowVisible(find_input())) {
+            std::cerr << "Watchdog did not recover the destroyed input surface\n"; ++failures;
+        }
         DestroyWindow(host.GetHwnd());
         host.UpdatePosition();
         if(!host.IsVisible()||!IsWindow(host.GetHwnd())){
             std::cerr<<"Widget did not recover a destroyed embedded surface\n";++failures;
         }
+        input = find_input();
         host.Destroy();
         if (IsWindow(input)) ++failures;
     }
