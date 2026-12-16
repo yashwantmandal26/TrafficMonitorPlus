@@ -62,9 +62,15 @@ Live network speed and hardware readings beside the Windows notification area.
 
 ![Taskbar monitor showing upload and download speeds, CPU and GPU readings, and RAM usage](docs/screenshots/taskbar-monitor.png)
 
+### Top RAM processes hover card
+
+Hover over RAM to see the three processes using the most memory. CPU and GPU have their own usage cards.
+
+![Taskbar RAM hover card showing the three processes using the most memory](docs/screenshots/ram-process-hover.png)
+
 ### Daily data usage hover card
 
-Hover over the monitor to see today's downloaded, uploaded, and combined data.
+Hover over either network speed to see today's downloaded, uploaded, and combined data.
 
 ![Daily data usage hover card showing download, upload, and combined totals](docs/screenshots/daily-data-usage-hover.png)
 
