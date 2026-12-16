@@ -2,6 +2,10 @@
 
 A Windows taskbar monitor for live network speed, CPU, GPU, and memory. Open **Quick Panel** for per-app activity, processes, and storage without leaving the taskbar.
 
+[![Sponsor TrafficMonitorPlus](https://img.shields.io/badge/Sponsor-TrafficMonitorPlus-EA4AAA?logo=githubsponsors&logoColor=white)](#support)
+
+![TrafficMonitorPlus demo showing live taskbar readings, the top RAM processes, today's network totals, and the display menu](docs/screenshots/trafficmonitorplus-demo.gif)
+
 ## Download and install
 
 [**Download 2.0.6 Setup EXE**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/TrafficMonitorPlus-2.0.6-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/TrafficMonitorPlus-2.0.6-windows-x64.zip) · [SHA-256 checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/SHA256SUMS.txt) · [Release notes](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.6)
@@ -113,6 +117,10 @@ The taskbar, layout, and rendering regression tests were run on Windows 11 x64. 
 [Project license](LICENSE) · [Copyright notice](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Bundled dependency licenses](licenses/).
 
 Version 2 replaces the older public 1.x implementation. Previous Git history and earlier releases are retained.
+
+## Support
+
+TrafficMonitorPlus is free to download. GitHub sponsorships are not open yet. If you use the app, you can support it by starring the repository, sharing the demo, or [reporting an issue](https://github.com/yashwantmandal26/TrafficMonitorPlus/issues).
 
 ## Author & Copyright
 
