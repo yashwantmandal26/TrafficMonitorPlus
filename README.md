@@ -4,7 +4,7 @@ A Windows taskbar monitor for live network speed, CPU, GPU, and memory. Open **Q
 
 ## Download and install
 
-[**Download 2.0.5 Setup EXE**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.5/TrafficMonitorPlus-2.0.5-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.5/TrafficMonitorPlus-2.0.5-windows-x64.zip) · [SHA-256 checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.5/SHA256SUMS.txt) · [Release notes](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.5)
+[**Download 2.0.6 Setup EXE**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/TrafficMonitorPlus-2.0.6-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/TrafficMonitorPlus-2.0.6-windows-x64.zip) · [SHA-256 checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/SHA256SUMS.txt) · [Release notes](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.6)
 
 ### Quick install via PowerShell or CMD
 
@@ -20,16 +20,16 @@ irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1 | iex"
 ```
 
-To save the 2.0.5 installer to the current directory, run this in either shell.
+To save the 2.0.6 installer to the current directory, run this in either shell.
 
 ```cmd
-curl.exe --fail --location --remote-name https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.5/TrafficMonitorPlus-2.0.5-Setup-x64.exe
+curl.exe --fail --location --remote-name https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/TrafficMonitorPlus-2.0.6-Setup-x64.exe
 ```
 
 ### Manual Setup EXE
 
-1. Download **TrafficMonitorPlus-2.0.5-Setup-x64.exe** from the release.
-2. Run the setup wizard and approve the Windows administrator prompt. The required Microsoft Visual C++ runtime is bundled.
+1. Download **TrafficMonitorPlus-2.0.6-Setup-x64.exe** from the release.
+2. Open the setup wizard from your normal Windows session and approve the administrator prompt. The required Microsoft Visual C++ runtime is bundled. Select the optional PawnIO driver during setup if you need advanced temperature readings.
 3. Launch TrafficMonitorPlus from the Start menu. Click the taskbar monitor to open Quick Panel; right-click for Settings and Exit.
 
 Requires **Windows 10 version 1809 or later / Windows 11, x64**. Native ARM64 and 32-bit builds are not provided. The installer is currently unsigned; no verified publisher signing certificate is configured. Hardware sensor availability varies by device and driver.
@@ -44,11 +44,13 @@ Use Windows **Installed apps → TrafficMonitorPlus → Uninstall** for the Setu
 
 ## Features
 
-- See live upload and download rates, CPU and GPU load and temperatures, and RAM usage. Auto Compact uses consistent column gaps and leaves space beside the notification area.
-- Follow Windows taskbar auto-hide and recover the widget after Explorer rebuilds the taskbar, the computer wakes, or display scaling changes. Configure separate hiding for fullscreen apps.
-- Hover over the taskbar monitor for today's download, upload, and combined totals. Daily per-app totals use Windows records when available and show **tracked since** when using locally tracked history.
+- See live upload and download rates, CPU and GPU load and temperatures, and RAM usage. Auto Compact brings the upload and download arrows closer to their speed values and adds a small gap before CPU.
+- Follow Windows taskbar auto-hide and recover the widget after Explorer rebuilds the taskbar, the computer wakes, or display scaling changes. Configure separate hiding for fullscreen apps. Choose another Explorer taskbar in **Performance & sensors** or use **Reset widget position** from the tray menu.
+- Hover over CPU, GPU, or RAM to see the three processes using the most of that resource. The card shows CPU and GPU percentages or RAM in MB/GB. GPU usage matches the adapter shown in the taskbar.
+- Hover over either network speed for today's download, upload, and combined totals. Daily per-app totals use Windows records when available and show **tracked since** when using locally tracked history.
 - Open Quick Panel with a click or `Win + Shift + M`. Filter the Overview by activity, network, or CPU and RAM. Pin the panel to keep it open or press `Esc` to close it.
 - In Processes, sort by CPU, GPU, or memory and see process IDs. Close eligible apps after confirmation. In Storage, check drive capacity and free space or click to open a drive.
+- Use **Performance & sensors** to pick a Wi-Fi, Ethernet or cellular adapter and optionally reduce background polling on battery.
 - Customize the layout, position, labels, units, colors, alerts, and Windows startup. Preview widget changes in Settings before applying them.
 - See smoothed temperature readings with 30-second peaks in tooltips. Some sensors and live per-app traffic require administrator access, and sensor availability depends on the hardware. [Measurement details](docs/TELEMETRY_ACCURACY.md).
 
@@ -100,7 +102,7 @@ GitHub Actions builds on `windows-2022`, runs automated tests, and smoke-tests i
 
 ## Validation and licensing
 
-The taskbar, layout, and rendering regression tests were run on Windows 11 x64. Windows 10 runtime validation remains pending. [Release validation checklist](RELEASE_VALIDATION.md).
+The taskbar, layout, and rendering regression tests were run on Windows 11 x64. Windows 10 runtime validation remains pending. Regular sign-in startup uses the current user account. For advanced sensors, choose **Restart as administrator for sensors** in Settings. [Release validation checklist](RELEASE_VALIDATION.md).
 
 [Project license](LICENSE) · [Copyright notice](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Bundled dependency licenses](licenses/).
 

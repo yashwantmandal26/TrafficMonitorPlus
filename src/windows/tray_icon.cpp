@@ -1,6 +1,7 @@
 // TrafficMonitorPlus - System Tray Notification Icon Implementation
 #include "pch.h"
 #include "windows/tray_icon.h"
+#include "rendering/window_palette.h"
 
 namespace tmp {
 namespace {
@@ -17,7 +18,8 @@ constexpr MenuMetric kMenuMetrics[] = {
 };
 constexpr int kMetricRows = static_cast<int>(std::size(kMenuMetrics));
 constexpr int kSettingsRow = kMetricRows + 1;
-constexpr int kExitRow = kSettingsRow + 1;
+constexpr int kResetRow = kSettingsRow + 1;
+constexpr int kExitRow = kResetRow + 1;
 constexpr int kMenuRows = kExitRow + 1;
 }
 TrayIcon::~TrayIcon() {
@@ -92,6 +94,7 @@ HMENU TrayIcon::CreateContextMenu(const std::map<DisplayItem,DisplayItemConfig>&
         const auto found=items.find(metric.item);const bool enabled=found!=items.end()&&found->second.enabled;
         AppendMenuW(menu,MF_STRING|(enabled?MF_CHECKED:MF_UNCHECKED)|(enabled&&count==1?MF_GRAYED:0),IDM_DISPLAY_ITEM_BASE+static_cast<UINT>(metric.item),metric.label);
     }
+    AppendMenuW(menu,MF_STRING,IDM_RESET_WIDGET,L"Reset widget position");
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
     AppendMenuW(menu,MF_STRING,IDM_EXIT,L"Exit...");
     return menu;
@@ -134,8 +137,8 @@ void TrayIcon::ActivateRow(HWND hwnd, int row) {
             return; // Protect the last enabled metric
         }
         command = IDM_DISPLAY_ITEM_BASE + static_cast<UINT>(kMenuMetrics[row - 1].item);
-    } else if (row == kSettingsRow) {
-        command = IDM_SETTINGS;
+    } else if (row == kSettingsRow || row == kResetRow) {
+        command = row == kSettingsRow ? IDM_SETTINGS : IDM_RESET_WIDGET;
         ShowWindow(hwnd, SW_HIDE);
         if (on_menu_dismissed) on_menu_dismissed();
     } else if (row == kExitRow) {
@@ -194,7 +197,19 @@ LRESULT CALLBACK TrayIcon::MenuProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
     }
     if(msg==WM_PAINT){
         PAINTSTRUCT paint{};HDC dc=BeginPaint(hwnd,&paint);RECT bounds{};GetClientRect(hwnd,&bounds);
-        FillRect(dc,&bounds,GetSysColorBrush(COLOR_MENU));SetBkMode(dc,TRANSPARENT);
+        WindowPalette palette;
+        palette.SetDark(self->menu_dark_);
+        HIGHCONTRASTW contrast{sizeof(contrast)};
+        const bool use_system_colors = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+            (contrast.dwFlags & HCF_HIGHCONTRASTON);
+        auto color = [&](D2D1_COLOR_F value, int system_color) {
+            if (use_system_colors) return GetSysColor(system_color);
+            return RGB(static_cast<BYTE>(value.r * 255 + 0.5f), static_cast<BYTE>(value.g * 255 + 0.5f),
+                       static_cast<BYTE>(value.b * 255 + 0.5f));
+        };
+        const HBRUSH fill = static_cast<HBRUSH>(GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc,color(palette.Field(), COLOR_MENU));
+        FillRect(dc,&bounds,fill);SetBkMode(dc,TRANSPARENT);
         HFONT font=CreateFontW(-MulDiv(13,GetDpiForWindow(hwnd),96),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,0,0,L"Segoe UI");
         auto old=SelectObject(dc,font);
         int enabled_count=0;
@@ -210,14 +225,15 @@ LRESULT CALLBACK TrayIcon::MenuProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
                 auto item=self->menu_items_->find(kMenuMetrics[row-1].item);
                 if(item!=self->menu_items_->end()&&item->second.enabled&&enabled_count<=1)is_disabled=true;
             }
-            if(is_selected){
-                FillRect(dc,&r,GetSysColorBrush(COLOR_HIGHLIGHT));
-                SetTextColor(dc,GetSysColor(COLOR_HIGHLIGHTTEXT));
+            if(is_selected && !is_disabled){
+                SetDCBrushColor(dc,color(palette.Selection(), COLOR_HIGHLIGHT));
+                FillRect(dc,&r,fill);
+                SetTextColor(dc,color(palette.OnAccent(), COLOR_HIGHLIGHTTEXT));
             }else{
-                SetTextColor(dc,is_disabled?GetSysColor(COLOR_GRAYTEXT):(row==0?GetSysColor(COLOR_GRAYTEXT):GetSysColor(COLOR_MENUTEXT)));
+                SetTextColor(dc, is_disabled || row == 0 ? color(palette.MutedText(), COLOR_GRAYTEXT) : color(palette.Text(), COLOR_MENUTEXT));
             }
             RECT text_r{32,r.top,r.right-4,r.bottom};
-            const wchar_t* label=row==0?L"DISPLAY":row<=kMetricRows?kMenuMetrics[row-1].label:row==kSettingsRow?L"Settings...":L"Exit...";
+            const wchar_t* label=row==0?L"DISPLAY":row<=kMetricRows?kMenuMetrics[row-1].label:row==kSettingsRow?L"Settings...":row==kResetRow?L"Reset widget position":L"Exit...";
             DrawTextW(dc,label,-1,&text_r,DT_SINGLELINE|DT_VCENTER);
             if(row>=1&&row<=kMetricRows&&self->menu_items_){
                 auto item=self->menu_items_->find(kMenuMetrics[row-1].item);

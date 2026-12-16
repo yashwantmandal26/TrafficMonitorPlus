@@ -10,6 +10,7 @@ TelemetryEngine::TelemetryEngine()
 }
 
 void TelemetryEngine::Init() {
+    m_network.SetAdapterFilter(m_requested_adapter);
     m_network.Init();
     m_cpu.Init();
     m_memory.Poll();
@@ -17,7 +18,41 @@ void TelemetryEngine::Init() {
     m_hardware.Init();
 }
 
+void TelemetryEngine::StartPolling() {
+    if (m_poll_worker.joinable()) return;
+    m_poll_worker = std::jthread([this](std::stop_token stop) {
+        while (!stop.stop_requested()) {
+            Poll();
+            std::unique_lock lock(m_mutex);
+            const int interval = m_interval_ms;
+            const auto adapter = m_requested_adapter;
+            m_poll_changed.wait_for(lock, stop, std::chrono::milliseconds(interval), [&] {
+                return m_interval_ms != interval || m_requested_adapter != adapter;
+            });
+        }
+    });
+}
+
+void TelemetryEngine::StopPolling() {
+    if (!m_poll_worker.joinable()) return;
+    m_poll_worker.request_stop();
+    m_poll_worker.join();
+}
+
+void TelemetryEngine::SetPollInterval(int milliseconds) {
+    m_hardware.SetInterval(milliseconds);
+    {
+        std::lock_guard lock(m_mutex);
+        m_interval_ms = milliseconds;
+    }
+    m_poll_changed.notify_all();
+}
+
 void TelemetryEngine::Poll() {
+    {
+        std::lock_guard lock(m_mutex);
+        m_network.SetAdapterFilter(m_requested_adapter);
+    }
     m_network.Poll();
     m_cpu.Poll();
     m_memory.Poll();
@@ -51,6 +86,9 @@ void TelemetryEngine::Poll() {
     m_latest.gpu_temperature_summary = hardware.gpu_temperature_summary;
 
     // Battery
+    m_network_ip = m_network.GetLocalIP();
+    m_network_name = m_network.GetAdapterName();
+    m_latest.has_battery = m_battery.HasBattery();
     m_latest.battery_wattage   = m_battery.GetWattage();
     m_latest.battery_percent   = m_battery.GetBatteryPercent();
 
@@ -67,19 +105,24 @@ TelemetryData TelemetryEngine::GetLatestData() const {
 }
 
 void TelemetryEngine::SetAdapterFilter(const std::wstring& name) {
-    m_network.SetAdapterFilter(name);
+    {
+        std::lock_guard lock(m_mutex);
+        m_requested_adapter = name;
+    }
+    m_poll_changed.notify_all();
 }
 
 std::wstring TelemetryEngine::GetLocalIP() const {
-    const_cast<NetworkMonitor&>(m_network).UpdateLocalIP();
-    return m_network.GetLocalIP();
+    std::lock_guard lock(m_mutex);
+    return m_network_ip;
 }
 
 std::wstring TelemetryEngine::GetAdapterName() const {
-    return m_network.GetAdapterName();
+    std::lock_guard lock(m_mutex);
+    return m_network_name;
 }
 
-std::vector<std::wstring> TelemetryEngine::GetAvailableAdapters() const {
+std::vector<NetworkAdapterOption> TelemetryEngine::GetAvailableAdapters() const {
     return m_network.GetAvailableAdapters();
 }
 

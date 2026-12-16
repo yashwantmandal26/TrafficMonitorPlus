@@ -108,6 +108,47 @@ int main(){
     nic.InOctets=0;nic.OutOctets=0;
     network.PollWithTable(&table,time+std::chrono::seconds(2));
     check(network.GetDownloadBytesPerSec()<0&&network.GetUploadBytesPerSec()<0,"reset counters are not confirmed zero traffic");
+    // A settings save must leave the active adapter baseline intact.
+    NetworkMonitor unchanged(L"Accuracy test adapter");
+    nic.InOctets = 100;
+    unchanged.PollWithTable(&table, time);
+    nic.InOctets = 1100;
+    unchanged.PollWithTable(&table, time + 1s);
+    unchanged.SetAdapterFilter(L"Accuracy test adapter");
+    nic.InOctets = 2100;
+    unchanged.PollWithTable(&table, time + 2s);
+    check(unchanged.GetTotalDownloadedBytes() == 2000 && unchanged.GetDownloadBytesPerSec() == 1000,
+          "saving unrelated settings preserves the adapter baseline");
+
+    alignas(MIB_IF_TABLE2) std::byte interfaces[sizeof(MIB_IF_TABLE2) + sizeof(MIB_IF_ROW2)]{};
+    auto* adapters = reinterpret_cast<PMIB_IF_TABLE2>(interfaces);
+    adapters->NumEntries = 1;
+    adapters->Table[0] = nic;
+    adapters->Table[0].Type = IF_TYPE_WWANPP;
+    NetworkMonitor automatic;
+    automatic.PollWithTable(adapters, time);
+    check(automatic.IsConnected(), "automatic monitoring supports a cellular-only laptop");
+
+    adapters->NumEntries = 2;
+    auto& down = adapters->Table[0];
+    auto& up = adapters->Table[1];
+    down.Type = IF_TYPE_ETHERNET_CSMACD;
+    down.OperStatus = IfOperStatusDown;
+    wcscpy_s(down.Alias, L"Ethernet 2");
+    up = nic;
+    up.InterfaceIndex = 32;
+    up.InterfaceLuid.Value = 312;
+    up.InterfaceGuid.Data1 = 42;
+    wcscpy_s(up.Alias, L"Ethernet");
+    NetworkMonitor exact(L"Ethernet");
+    exact.PollWithTable(adapters, time);
+    check(exact.IsConnected(), "an exact alias wins over a similar disconnected name");
+    NetworkMonitor by_id(L"{0000002a-0000-0000-0000-000000000000}");
+    by_id.PollWithTable(adapters, time);
+    wcscpy_s(up.Alias, L"Renamed");
+    by_id.PollWithTable(adapters, time + 1s);
+    check(by_id.IsConnected() && by_id.GetAdapterName() == L"Accuracy test adapter",
+          "a saved interface GUID survives a Windows alias change");
     check(FormatPercent(NAN)==L"--"&&FormatTemperature(INFINITY)==L"--"&&FormatWattage(unknown)==L"--","non-finite readings never become numeric display values");
     check(std::wstring(GetDefaultLabel(DisplayItem::GpuUsage)) == L"GPU:" && TelemetryData{}.gpu_prefix == L"GPU:",
           "default GPU label is GPU: when no dedicated GPU is detected");

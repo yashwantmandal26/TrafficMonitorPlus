@@ -22,6 +22,7 @@ public:
     const LiveNetworkSnapshot& Snapshot() const { return m_snapshot; }
     bool LoadHistory(const fs::path& path);
     bool SaveHistory(const fs::path& path) const;
+    std::function<bool()> PrepareHistorySave(fs::path path) const;
 private:
     friend struct LiveNetworkMonitorTestAccess;
     static void WINAPI OnEvent(EVENT_RECORD* event);

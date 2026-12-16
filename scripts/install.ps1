@@ -1,3 +1,4 @@
+param([switch]$InstallSensorDriver)
 $ErrorActionPreference = 'Stop'
 $source = Split-Path -Parent $PSScriptRoot
 if (!(Test-Path -LiteralPath "$source/TrafficMonitorPlus.exe")) { throw 'Extract the release ZIP before installing.' }
@@ -9,7 +10,7 @@ foreach ($file in @('TrafficMonitorPlus.exe', 'TrafficMonitorPlus.exe.config', '
 }
 $pawnSetup = Join-Path $source 'prerequisites/PawnIO_setup.exe'
 $pawnSys = Join-Path $env:ProgramFiles 'PawnIO\PawnIO.sys'
-if ((Test-Path -LiteralPath $pawnSetup) -and !(Test-Path -LiteralPath $pawnSys)) {
+if ($InstallSensorDriver -and (Test-Path -LiteralPath $pawnSetup) -and !(Test-Path -LiteralPath $pawnSys)) {
     Start-Process -FilePath $pawnSetup -ArgumentList '-install -silent' -Verb RunAs -Wait
 }
 Copy-Item -LiteralPath (Join-Path $source 'licenses') -Destination $target -Recurse -Force
@@ -28,5 +29,5 @@ $desktopShortcut.WorkingDirectory = $target
 $desktopShortcut.IconLocation = (Join-Path $target 'TrafficMonitorPlus.exe') + ',0'
 $desktopShortcut.Description = 'Open Yash Monitor and its settings'
 $desktopShortcut.Save()
-Start-Process -FilePath (Join-Path $target 'TrafficMonitorPlus.exe') -Verb RunAs
+Start-Process -FilePath (Join-Path $target 'TrafficMonitorPlus.exe')
 Write-Host "Installed for this user in $target"

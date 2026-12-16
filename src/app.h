@@ -73,6 +73,10 @@ public:
 
     /// Called by the timer every poll_interval_ms.
     void OnTimer();
+    void RefreshPollingInterval();
+    bool m_power_saving = false;
+    bool m_update_check_pending = false;
+    bool m_manual_update_check = false;
     // Shared settings/diagnostics directory (user profile or explicit portable mode).
     static fs::path GetConfigPath();
     static bool RequestRunningInstanceExit();
@@ -116,10 +120,12 @@ private:
     /// Build and show the tray context menu.
     void ShowTrayMenu();
     void PreviewLayout(const Settings* draft);
+    void UpdateWindowThemes(const Settings& settings);
     void BindTaskbarCallbacks();
     std::vector<ProcessInfo> BuildProcessSnapshot() const;
     void HandleTaskbarHoverMove(POINT client_px);
     void HandleTaskbarHoverLeave();
+    void UpdateTaskbarHoverProcesses();
     void HandleTaskbarClickAt(POINT client_px);
 
     /// Copy text to the Windows clipboard.
@@ -138,6 +144,7 @@ private:
     std::optional<Settings> m_visual_preview;
     UsageHistory m_usage;
     std::chrono::steady_clock::time_point m_usage_saved{};
+    std::future<std::wstring> m_history_save;
     mutable std::mutex m_usage_snapshot_mutex;
     WindowsUsageSnapshot m_win_usage_snapshot{};
     std::shared_ptr<UsageWorkerState> m_worker_state;
@@ -160,7 +167,6 @@ private:
     std::thread m_update_install_worker;
 
     // Windows version info (cached at init)
-    WinVersionInfo m_winver{};
 
     // Subsystems (unique_ptr for deterministic lifecycle)
     std::unique_ptr<Settings>        m_settings;
@@ -180,6 +186,7 @@ private:
     std::vector<HitItem> m_taskbar_hit_items;
     std::optional<DisplayItem> m_last_clicked_item;
     bool m_hover_pending = false;
+    DisplayItem m_hover_metric = DisplayItem::_Count;
     POINT m_hover_anchor{};
     bool m_hover_above = true;
     std::chrono::steady_clock::time_point m_last_bg_process_poll{};

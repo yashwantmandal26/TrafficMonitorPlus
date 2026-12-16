@@ -1,4 +1,4 @@
-// TrafficMonitorPlus - Compact Direct2D Daily Data Usage Hover Card
+// TrafficMonitorPlus - Compact Direct2D Taskbar Hover Card
 // Copyright (C) 2026 Yashwant Mandal
 #include "pch.h"
 #include "windows/usage_hover_card.h"
@@ -16,6 +16,12 @@ UsageHoverCard::~UsageHoverCard() {
         DestroyWindow(m_hwnd);
         m_hwnd = nullptr;
     }
+}
+
+void UsageHoverCard::SetDarkAppearance(bool dark) {
+    if (m_palette.IsDark() == dark) return;
+    m_palette.SetDark(dark);
+    if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 bool UsageHoverCard::Init(HINSTANCE hInstance) {
@@ -37,7 +43,7 @@ bool UsageHoverCard::Init(HINSTANCE hInstance) {
     m_hwnd = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
         kUsageHoverClassName,
-        L"Today's Data Usage",
+        L"TrafficMonitorPlus Usage",
         WS_POPUP,
         0, 0, kLogicalWidth, kLogicalHeight,
         nullptr, nullptr, hInstance, this
@@ -53,8 +59,9 @@ bool UsageHoverCard::Init(HINSTANCE hInstance) {
     return true;
 }
 
-void UsageHoverCard::ShowAt(POINT anchor_screen, bool above_anchor) {
+void UsageHoverCard::ShowAt(POINT anchor_screen, bool above_anchor, DisplayItem metric) {
     if (!m_hwnd) return;
+    m_metric = metric;
     Reposition(anchor_screen, above_anchor);
     if (!IsVisible()) {
         ShowWindow(m_hwnd, SW_SHOWNA);
@@ -76,9 +83,15 @@ void UsageHoverCard::UpdateUsage(const std::wstring& date, const UsageTotal& tod
     if (m_date == date && m_today.download == today.download && m_today.upload == today.upload) return;
     m_date = date;
     m_today = today;
-    if (IsVisible()) {
+    if (IsVisible() && m_metric == DisplayItem::_Count) {
         InvalidateRect(m_hwnd, nullptr, FALSE);
     }
+}
+
+void UsageHoverCard::UpdateProcesses(std::vector<HoverProcessRow> rows) {
+    if (m_process_rows == rows) return;
+    m_process_rows = std::move(rows);
+    if (IsVisible() && m_metric != DisplayItem::_Count) InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 LRESULT CALLBACK UsageHoverCard::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -153,7 +166,8 @@ void UsageHoverCard::Render() {
     if (client.right <= 0 || client.bottom <= 0) return;
 
     m_renderer->Resize(static_cast<UINT>(client.right), static_cast<UINT>(client.bottom));
-    if (!m_renderer->BeginDraw(D2D1::ColorF(0x111826))) return;
+    m_palette.RefreshContrast();
+    if (!m_renderer->BeginDraw(m_palette.Background())) return;
 
     auto* target = m_renderer->GetTarget();
     if (!target) {
@@ -168,16 +182,16 @@ void UsageHoverCard::Render() {
         static_cast<float>(client.bottom) / static_cast<float>(kLogicalHeight));
     target->SetTransform(D2D1::Matrix3x2F::Scale(scale / (dx / 96.0f), scale / (dy / 96.0f)));
 
-    const auto ink = D2D1::ColorF(0xF1F5FC);
-    const auto muted = D2D1::ColorF(0x9BAAC2);
-    const auto blue = D2D1::ColorF(0x8AB4FF);
-    const auto mint = D2D1::ColorF(0x7CE3C4);
-    const auto border = D2D1::ColorF(0x2C3A50);
-    const auto card_bg = D2D1::ColorF(0x182233);
-    const auto divider = D2D1::ColorF(0x253348);
+    const auto ink = m_palette.Ink(0xF1F5FC);
+    const auto muted = m_palette.Ink(0x9BAAC2);
+    const auto blue = m_palette.Ink(0x8AB4FF);
+    const auto mint = m_palette.Ink(0x7CE3C4);
+    const auto border = m_palette.Border(0x2C3A50);
+    const auto divider = m_palette.Border(0x253348);
 
     const float W = static_cast<float>(kLogicalWidth);
     const float H = static_cast<float>(kLogicalHeight);
+    m_palette.DrawBackground(*m_renderer, D2D1::RectF(0, 0, W, H));
 
     auto draw_text = [&](const std::wstring& value, float x, float y, float width, float size, D2D1_COLOR_F color, bool bold) {
         m_renderer->SetFont(L"Segoe UI", size, bold);
@@ -189,28 +203,54 @@ void UsageHoverCard::Render() {
         m_renderer->DrawText(value, D2D1::RectF(right_x - w, y, right_x + 2, y + size * 1.55f + 2), color);
     };
 
-    // Header: Today + date
-    const std::wstring title = m_date.empty() ? L"Today" : std::format(L"Today ({})", m_date);
-    draw_text(title, 12.0f, 9.0f, W - 56.0f, 11.5f, ink, true);
+    m_palette.DrawCard(*m_renderer, D2D1::RectF(10.0f, 32.0f, W - 10.0f, H - 10.0f), 8);
 
-    D2D1_COLOR_F badge_bg = blue;
-    badge_bg.a = 0.14f;
-    m_renderer->FillRoundedRect(D2D1::RectF(W - 48.0f, 10.0f, W - 11.0f, 26.0f), 5.0f, badge_bg);
-    draw_right(L"DATA", W - 15.5f, 11.0f, 9.0f, blue, true);
+    if (m_metric != DisplayItem::_Count) {
+        const wchar_t* title = m_metric == DisplayItem::RamUsage ? L"Top RAM processes" :
+                               m_metric == DisplayItem::GpuUsage ? L"Top GPU processes" : L"Top CPU processes";
+        draw_text(title, 12.0f, 9.0f, W - 24.0f, 11.5f, ink, true);
+        if (m_process_rows.empty()) {
+            draw_text(L"No measured process activity", 20.0f, 59.0f, W - 40.0f, 11.5f, muted, false);
+        }
+        for (size_t i = 0; i < m_process_rows.size(); ++i) {
+            const auto& [name, pid, value] = m_process_rows[i];
+            const float y = 38.0f + static_cast<float>(i) * 21.0f;
+            m_renderer->SetFont(L"Segoe UI", 11.5f, true);
+            const float name_width = W - 52.0f - m_renderer->MeasureText(value).width;
+            m_renderer->SetFont(L"Segoe UI", 11.5f, false);
+            auto label = std::format(L"{} ({})", name, pid);
+            if (m_renderer->MeasureText(label).width > name_width) {
+                label = name;
+                if (m_renderer->MeasureText(label).width > name_width) {
+                    const float ellipsis_width = m_renderer->MeasureText(L"\u2026").width;
+                    while (!label.empty() && m_renderer->MeasureText(label).width + ellipsis_width > name_width) {
+                        if (label.back() >= 0xDC00 && label.back() <= 0xDFFF) label.pop_back();
+                        if (!label.empty()) label.pop_back();
+                    }
+                    label += L'\u2026';
+                }
+            }
+            draw_text(label, 20.0f, y, name_width, 11.5f, ink, false);
+            draw_right(value, W - 20.0f, y, 11.5f, m_palette.Accent(), true);
+        }
+    } else {
+        const std::wstring title = m_date.empty() ? L"Today" : std::format(L"Today ({})", m_date);
+        draw_text(title, 12.0f, 9.0f, W - 56.0f, 11.5f, ink, true);
 
-    // Compact card body with Download, Upload, Combined
-    m_renderer->FillRoundedRect(D2D1::RectF(10.0f, 32.0f, W - 10.0f, H - 10.0f), 8.0f, card_bg);
+        m_palette.DrawControl(*m_renderer, D2D1::RectF(W - 48.0f, 8.0f, W - 11.0f, 25.0f), 6, true, false);
+        draw_right(L"DATA", W - 17.0f, 10.0f, 9.0f, m_palette.OnAccent(), true);
 
-    draw_text(L"\u2193  Download", 20.0f, 38.0f, 100.0f, 11.5f, blue, false);
-    draw_right(FormatMemory(m_today.download), W - 20.0f, 38.0f, 11.5f, ink, true);
+        draw_text(L"\u2193  Download", 20.0f, 38.0f, 100.0f, 11.5f, blue, false);
+        draw_right(FormatMemory(m_today.download), W - 20.0f, 38.0f, 11.5f, ink, true);
 
-    draw_text(L"\u2191  Upload", 20.0f, 59.0f, 100.0f, 11.5f, mint, false);
-    draw_right(FormatMemory(m_today.upload), W - 20.0f, 59.0f, 11.5f, ink, true);
+        draw_text(L"\u2191  Upload", 20.0f, 59.0f, 100.0f, 11.5f, mint, false);
+        draw_right(FormatMemory(m_today.upload), W - 20.0f, 59.0f, 11.5f, ink, true);
 
-    m_renderer->DrawLine(D2D1::Point2F(20.0f, 80.5f), D2D1::Point2F(W - 20.0f, 80.5f), divider, 1.0f);
+        m_renderer->DrawLine(D2D1::Point2F(20.0f, 80.5f), D2D1::Point2F(W - 20.0f, 80.5f), divider, 1.0f);
 
-    draw_text(L"Combined", 20.0f, 84.5f, 100.0f, 11.5f, muted, false);
-    draw_right(FormatMemory(m_today.Combined()), W - 20.0f, 84.5f, 11.5f, blue, true);
+        draw_text(L"Combined", 20.0f, 84.5f, 100.0f, 11.5f, muted, false);
+        draw_right(FormatMemory(m_today.Combined()), W - 20.0f, 84.5f, 11.5f, m_palette.Accent(), true);
+    }
 
     // Outer border
     m_renderer->DrawRoundedRect(D2D1::RectF(0.5f, 0.5f, W - 0.5f, H - 0.5f), 10.0f, border, 1.0f);

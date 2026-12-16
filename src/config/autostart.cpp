@@ -82,8 +82,32 @@ ComPtr<ITaskFolder> TaskFolder() {
 
 std::wstring TaskName() { return L"TrafficMonitorPlus-" + UserSid(); }
 
-void RemoveLegacyRun() {
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", L"TrafficMonitorPlus");
+constexpr auto kRunKey = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr auto kRunName = L"TrafficMonitorPlus";
+
+std::wstring RunCommand(const std::wstring& path) {
+    return L"\"" + path + L"\"";
+}
+
+bool IsStandardStartupEnabled() {
+    wchar_t value[32768]{};
+    DWORD size = sizeof(value);
+    return RegGetValueW(HKEY_CURRENT_USER, kRunKey, kRunName, RRF_RT_REG_SZ,
+                        nullptr, value, &size) == ERROR_SUCCESS &&
+        _wcsicmp(value, RunCommand(AutoStart::GetCurrentExePath()).c_str()) == 0;
+}
+
+bool EnableStandardStartup(const std::wstring& path) {
+    const auto command = RunCommand(path);
+    // Windows limits a Run value's command line to 260 characters.
+    if (command.size() > MAX_PATH) return false;
+    return RegSetKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunName, REG_SZ, command.c_str(),
+                         static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
+}
+
+bool RemoveStandardStartup() {
+    const auto status = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, kRunName);
+    return status == ERROR_SUCCESS || status == ERROR_FILE_NOT_FOUND || status == ERROR_PATH_NOT_FOUND;
 }
 
 } // namespace
@@ -157,9 +181,9 @@ bool AutoStart::IsMatchingTask(IRegisteredTask* existing, const std::wstring& ex
 bool AutoStart::IsEnabled() {
     auto folder = TaskFolder();
     ComPtr<IRegisteredTask> task;
-    VARIANT_BOOL enabled = VARIANT_FALSE;
-    return folder && SUCCEEDED(folder->GetTask(Bstr(TaskName()), &task)) &&
-        SUCCEEDED(task->get_Enabled(&enabled)) && enabled == VARIANT_TRUE;
+    return IsStandardStartupEnabled() ||
+        (folder && SUCCEEDED(folder->GetTask(Bstr(TaskName()), &task)) &&
+         IsMatchingTask(task.Get(), GetCurrentExePath()));
 }
 
 bool AutoStart::RunElevated() {
@@ -178,21 +202,27 @@ bool AutoStart::RunElevated() {
     return started;
 }
 
-bool AutoStart::Enable(const std::wstring& exe_path) {
+bool AutoStart::Enable(const std::wstring& exe_path, bool elevated) {
     if (exe_path.empty()) return false;
     const auto sid = UserSid();
     if (sid.empty()) return false;
     auto folder = TaskFolder();
-    if (!folder) return false;
+    if (!folder) return !elevated && EnableStandardStartup(exe_path);
 
     // Avoid rewriting a working elevated task on every startup (also works
     // when a standard-user launch cannot create elevated tasks).
     ComPtr<IRegisteredTask> existing;
     if (SUCCEEDED(folder->GetTask(Bstr(TaskName()), &existing)) && existing) {
         if (IsMatchingTask(existing.Get(), exe_path)) {
-            RemoveLegacyRun();
+            RemoveStandardStartup();
             return true;
         }
+    }
+
+    if (!elevated) {
+        // Retire a stale task for this app, for example after moving from a portable install.
+        if (existing && FAILED(folder->DeleteTask(Bstr(TaskName()), 0))) return false;
+        return EnableStandardStartup(exe_path);
     }
 
     ComPtr<ITaskService> service;
@@ -230,16 +260,16 @@ bool AutoStart::Enable(const std::wstring& exe_path) {
     const auto status = folder->RegisterTaskDefinition(Bstr(TaskName()), task.Get(), TASK_CREATE_OR_UPDATE,
         empty, empty, TASK_LOGON_INTERACTIVE_TOKEN, empty, &registered);
     if (FAILED(status)) return false;
-    RemoveLegacyRun();
-    return true;
+    return RemoveStandardStartup();
 }
 
 bool AutoStart::Disable() {
-    RemoveLegacyRun();
     auto folder = TaskFolder();
-    if (!folder) return false;
-    auto hr = folder->DeleteTask(Bstr(TaskName()), 0);
-    return SUCCEEDED(hr) || hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    if (folder) {
+        const auto status = folder->DeleteTask(Bstr(TaskName()), 0);
+        if (FAILED(status) && status != HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)) return false;
+    }
+    return RemoveStandardStartup();
 }
 
 std::wstring AutoStart::GetCurrentExePath() {

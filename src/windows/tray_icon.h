@@ -22,6 +22,7 @@ public:
 
     // Shows the right-click context menu at cursor position.
     void ShowContextMenu(HWND hwnd, const std::map<DisplayItem,DisplayItemConfig>& items);
+    void SetDarkAppearance(bool dark) { menu_dark_ = dark; }
     static HMENU CreateContextMenu(const std::map<DisplayItem,DisplayItemConfig>& items = {});
 
     // Removes the notification icon from the tray.
@@ -39,6 +40,7 @@ private:
     const std::map<DisplayItem,DisplayItemConfig>* menu_items_=nullptr;
     int menu_row_height_=27;
     int selected_row_=-1;
+    bool menu_dark_ = true;
     NOTIFYICONDATAW nid_{};
     bool            installed_ = false;
 };

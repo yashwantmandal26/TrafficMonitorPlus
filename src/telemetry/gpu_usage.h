@@ -109,7 +109,9 @@ inline double AggregateGpuEngines(const std::vector<std::pair<std::wstring, doub
 // Aggregate per-PID GPU utilization on hardware adapters (busiest physical engine per PID).
 inline std::map<unsigned long, double> AggregateProcessGpuUsage(
     const std::vector<std::pair<std::wstring, double>>& samples,
-    const std::map<std::wstring, unsigned>& hardware_adapters) {
+    const std::map<std::wstring, unsigned>& hardware_adapters,
+    const std::wstring& active_adapter = {},
+    std::map<unsigned long, double>* active_adapter_usage = nullptr) {
     std::map<std::wstring, double> unique_samples;
     for (const auto& [name, value] : samples) {
         if (!name.starts_with(L"pid_")) continue;
@@ -136,10 +138,15 @@ inline std::map<unsigned long, double> AggregateProcessGpuUsage(
     }
 
     std::map<unsigned long, double> result;
+    if (active_adapter_usage) active_adapter_usage->clear();
     for (const auto& [key, value] : per_pid_engine) {
         const double clamped = std::clamp(value, 0.0, 100.0);
         auto [it, added] = result.emplace(key.first, clamped);
         if (!added) it->second = (std::max)(it->second, clamped);
+        if (active_adapter_usage && GpuAdapterKey(key.second) == active_adapter) {
+            auto& usage = (*active_adapter_usage)[key.first];
+            usage = (std::max)(usage, clamped);
+        }
     }
     return result;
 }

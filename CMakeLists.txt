@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TrafficMonitorPlus VERSION 2.0.5 LANGUAGES CXX RC)
+project(TrafficMonitorPlus VERSION 2.0.6 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "Build with MSVC on Windows (Visual Studio C++ desktop workload).")
@@ -312,7 +312,8 @@ if(BUILD_TESTING)
         d2d1 dwrite dwmapi winhttp bcrypt user32 gdi32 ole32 oleaut32
         advapi32 comctl32 comdlg32 shell32 iphlpapi ws2_32 version windowsapp uxtheme
     )
-    add_test(NAME ux_polish_and_packaging COMMAND ux_polish_tests)
+    add_test(NAME ux_polish_and_packaging COMMAND ux_polish_tests
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
     # Release tests must execute assertions as well as Debug tests.
     get_property(test_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
     foreach(test_target IN LISTS test_targets)

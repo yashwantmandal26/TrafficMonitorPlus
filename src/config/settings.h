@@ -25,6 +25,8 @@ struct Settings {
     int vertical_margin = 2;
     int taskbar_offset_x = 12;
     int taskbar_offset_y = 3;
+    std::wstring taskbar_monitor;
+    bool battery_saver = false;
     std::map<DisplayItem, COLORREF> custom_label_colors;  // empty = use theme defaults
     std::map<DisplayItem, COLORREF> custom_value_colors;
     COLORREF background_color = RGB(0, 0, 0); // 0,0,0 = transparent/auto
@@ -75,6 +77,7 @@ struct Settings {
 
     // Returns enabled items sorted by their order field.
     std::vector<std::pair<DisplayItem, DisplayItemConfig>> GetEnabledItemsSorted() const;
+    std::vector<std::pair<DisplayItem, DisplayItemConfig>> GetWidgetItems(const TelemetryData& data) const;
 
     bool operator==(const Settings& other) const;
     bool operator!=(const Settings& other) const { return !(*this == other); }

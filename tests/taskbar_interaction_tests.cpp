@@ -226,6 +226,19 @@ int main(int argc, char** argv) {
         host.SetOffset(-8,-30);host.UpdatePosition();
         GetWindowRect(host.GetHwnd(),&rect);GetWindowRect(input,&input_rect);
         if(!EqualRect(&rect,&input_rect)||rect.top>=initial_y-10){std::cerr<<"Up offset was clamped to the taskbar\n";++failures;}
+        MONITORINFO widget_monitor{sizeof(widget_monitor)};
+        if (GetMonitorInfoW(MonitorFromWindow(host.GetHwnd(), MONITOR_DEFAULTTONEAREST), &widget_monitor)) {
+            host.SetOffset(500, 100);
+            host.UpdatePosition();
+            GetWindowRect(host.GetHwnd(), &rect);
+            GetWindowRect(input, &input_rect);
+            if (!EqualRect(&rect, &input_rect) || rect.bottom > widget_monitor.rcMonitor.bottom ||
+                rect.right > widget_monitor.rcMonitor.right) {
+                std::cerr << "Positive widget offsets left the selected monitor\n";
+                ++failures;
+            }
+        }
+        host.SetOffset(-8,-30);
         host.Hide();
         if (IsWindowVisible(input) || host.IsVisible()) ++failures;
         host.Show();

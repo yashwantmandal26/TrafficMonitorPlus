@@ -122,17 +122,23 @@ int main() {
         L"iGPU:", "Laptop with disabled dGPU must display iGPU: while running on iGPU");
 
     // Per-process GPU utilization aggregation
+    std::map<unsigned long, double> active_adapter_usage;
     const auto proc_gpu = tmp::AggregateProcessGpuUsage({
         {L"pid_100_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 12.5},
         {L"pid_100_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 18.0},
         {L"pid_100_luid_0x0_0x1_phys_0_eng_1_engtype_Copy", 6.0},
+        {L"pid_100_luid_0x0_0x2_phys_0_eng_0_engtype_3D", 34.0},
         {L"pid_200_luid_0x0_0x2_phys_0_eng_0_engtype_3D", 140.0},
         {software, 50.0},
         {L"pid_0_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 30.0},
         {L"pid_4_luid_0x0_0x1_phys_0_eng_0_engtype_3D", 30.0}
-    }, hardware);
-    if (proc_gpu.size() != 2 || proc_gpu.at(100) != 18.0 || proc_gpu.at(200) != 100.0) {
+    }, hardware, tmp::GpuAdapterKey(igpu), &active_adapter_usage);
+    if (proc_gpu.size() != 2 || proc_gpu.at(100) != 34.0 || proc_gpu.at(200) != 100.0) {
         std::cerr << "AggregateProcessGpuUsage mismatch\n";
+        ++failed;
+    }
+    if (active_adapter_usage != std::map<unsigned long, double>{{100, 18.0}}) {
+        std::cerr << "Process usage must match the active GPU adapter\n";
         ++failed;
     }
     return failed ? 1 : 0;

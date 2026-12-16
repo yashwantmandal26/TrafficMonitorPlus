@@ -78,7 +78,6 @@ void FlyoutWindow::PrepareNetworkClose(const std::wstring& id) {
 }
 
 FlyoutWindow::FlyoutWindow() {
-    m_theme.Init(true); // Default dark Fluent appearance
 }
 
 FlyoutWindow::~FlyoutWindow() {
@@ -89,6 +88,12 @@ FlyoutWindow::~FlyoutWindow() {
         DestroyWindow(m_hwnd);
         m_hwnd = nullptr;
     }
+}
+
+void FlyoutWindow::SetDarkAppearance(bool dark) {
+    if (m_palette.IsDark() == dark) return;
+    m_palette.SetDark(dark);
+    if (m_hwnd) InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 bool FlyoutWindow::Init(HINSTANCE hInstance) {
@@ -704,17 +709,18 @@ void FlyoutWindow::Render() {
     if (client.right <= 0 || client.bottom <= 0) return;
     m_renderer->Resize(client.right, client.bottom);
 
-    const auto ink = D2D1::ColorF(0xF3F7FF);
-    const auto muted = D2D1::ColorF(0x8D9EB8);
-    const auto blue = D2D1::ColorF(0x5EB8FF);
-    const auto cyan = D2D1::ColorF(0x38BDF8);
-    const auto mint = D2D1::ColorF(0x4EE5B8);
-    const auto amber = D2D1::ColorF(0xF6BE68);
-    const auto coral = D2D1::ColorF(0xFF7B89);
-    const auto violet = D2D1::ColorF(0xB894FF);
-    const auto line = D2D1::ColorF(0x23314B);
+    const auto ink = m_palette.Ink(0xF3F7FF);
+    const auto muted = m_palette.Ink(0x8D9EB8);
+    const auto blue = m_palette.Ink(0x5EB8FF);
+    const auto cyan = m_palette.Ink(0x38BDF8);
+    const auto mint = m_palette.Ink(0x4EE5B8);
+    const auto amber = m_palette.Ink(0xF6BE68);
+    const auto coral = m_palette.Ink(0xFF7B89);
+    const auto violet = m_palette.Ink(0xB894FF);
+    const auto line = m_palette.Border(0x23314B);
 
-    if (!m_renderer->BeginDraw(D2D1::ColorF(0x0B111E))) return;
+    m_palette.RefreshContrast();
+    if (!m_renderer->BeginDraw(m_palette.Background())) return;
     auto* target = m_renderer->GetTarget();
     if (!target) return;
     float dx = 96, dy = 96;
@@ -722,6 +728,7 @@ void FlyoutWindow::Render() {
     const float scale = CanvasScale();
     const auto base = D2D1::Matrix3x2F::Scale(scale / (dx / 96), scale / (dy / 96));
     target->SetTransform(base);
+    m_palette.DrawBackground(*m_renderer, D2D1::RectF(0, 0, float(m_width), float(m_height)));
     NormalizePage();
     const float viewportTop = float(ViewportTop());
     m_controls.clear();
@@ -743,13 +750,10 @@ void FlyoutWindow::Render() {
         m_renderer->DrawText(shown, D2D1::RectF(x - w, y, x + 1, y + size * 1.55f + 2), color);
     };
     auto surface = [&](D2D1_RECT_F rect, unsigned color = 0x131D2F, float radius = 9) {
-        m_renderer->FillRoundedRect(rect, radius, D2D1::ColorF(color));
+        m_renderer->FillRoundedRect(rect, radius, m_palette.Surface(color));
     };
-    auto card = [&](D2D1_RECT_F rect, unsigned color = 0x131D2F, unsigned border_color = 0x22314A, float radius = 9) {
-        m_renderer->FillRoundedRect(rect, radius, D2D1::ColorF(color));
-        m_renderer->DrawRoundedRect(
-            D2D1::RectF(rect.left + 0.5f, rect.top + 0.5f, rect.right - 0.5f, rect.bottom - 0.5f),
-            radius, D2D1::ColorF(border_color), 1.0f);
+    auto card = [&](D2D1_RECT_F rect, bool highlighted = false) {
+        m_palette.DrawCard(*m_renderer, rect, 10, highlighted);
     };
     auto rule = [&](float x1, float x2, float y) {
         m_renderer->DrawLine(D2D1::Point2F(x1, y), D2D1::Point2F(x2, y), line, 1);
@@ -764,38 +768,25 @@ void FlyoutWindow::Render() {
             if (rect.bottom <= rect.top) return;
         }
         if (m_focus == static_cast<int>(m_controls.size())) {
-            m_renderer->DrawRoundedRect(D2D1::RectF(drawRect.left + 1, drawRect.top + 1, drawRect.right - 1, drawRect.bottom - 1), 6, cyan, 1.5f);
+            m_renderer->DrawRoundedRect(D2D1::RectF(drawRect.left + 1, drawRect.top + 1, drawRect.right - 1, drawRect.bottom - 1), 6, m_palette.Accent(), 1.5f);
         }
         m_controls.push_back({rect, id});
     };
-    enum class ButtonStyle { Quiet, Filled, Tab, Destructive, CloseBox, CloseCriticalBox };
+    enum class ButtonStyle { Quiet, Filled, Destructive, CloseBox, CloseCriticalBox };
     auto button = [&](D2D1_RECT_F rect, int id, const std::wstring& label, ButtonStyle style = ButtonStyle::Quiet,
                       bool selected = false, bool enabled = true, float size = 12.0f) {
         const bool hover = enabled && m_hover == id;
         const bool is_close = (style == ButtonStyle::CloseBox || style == ButtonStyle::CloseCriticalBox);
-        if (hover || selected || style == ButtonStyle::Filled || style == ButtonStyle::Destructive || is_close) {
-            unsigned fill = hover ? 0x1F2E49 : 0x141F33;
-            if (selected) fill = hover ? 0x243D66 : 0x1A2E4F;
-            if (style == ButtonStyle::Filled) fill = hover ? 0x26416E : 0x1C3257;
-            if (style == ButtonStyle::Destructive) fill = hover ? 0x782D3B : 0x56232E;
-            if (style == ButtonStyle::CloseBox) fill = hover ? 0x6A2A37 : 0x19253A;
-            if (style == ButtonStyle::CloseCriticalBox) fill = hover ? 0x822838 : 0x421B25;
-            surface(rect, fill, 7);
-        }
-        if (is_close || selected || style == ButtonStyle::Filled || style == ButtonStyle::Destructive) {
-            unsigned border_hex = 0x293B59;
-            if (selected) border_hex = 0x3A63A1;
-            if (style == ButtonStyle::Filled) border_hex = hover ? 0x4A7EC7 : 0x2E4F82;
-            if (style == ButtonStyle::Destructive) border_hex = hover ? 0xFF7B89 : 0xB84657;
-            if (style == ButtonStyle::CloseBox) border_hex = hover ? 0xE87687 : 0x2D405E;
-            if (style == ButtonStyle::CloseCriticalBox) border_hex = hover ? 0xFF6B7D : 0xDC485C;
-            m_renderer->DrawRoundedRect(
-                D2D1::RectF(rect.left + 0.5f, rect.top + 0.5f, rect.right - 0.5f, rect.bottom - 0.5f),
-                7, D2D1::ColorF(border_hex), 1.0f);
-        }
-        if (style == ButtonStyle::Tab && selected) {
-            const float center = (rect.left + rect.right) / 2;
-            surface(D2D1::RectF(center - 16, rect.bottom - 3, center + 16, rect.bottom - 1), 0x38BDF8, 1);
+        const bool danger = style == ButtonStyle::Destructive || style == ButtonStyle::CloseCriticalBox || (is_close && hover);
+        const bool primary = enabled && (selected || style == ButtonStyle::Filled);
+        if (danger) {
+            surface(rect, hover ? 0x782D3B : 0x56232E, 7);
+            m_renderer->DrawRoundedRect(rect, 7, m_palette.Border(hover ? 0xFF7B89 : 0xD75967));
+        } else if (is_close) {
+            m_renderer->FillRoundedRect(rect, 7, m_palette.Field());
+            m_renderer->DrawRoundedRect(rect, 7, m_palette.Border(0x2D405E));
+        } else {
+            m_palette.DrawControl(*m_renderer, rect, 8, primary, hover, enabled);
         }
         m_renderer->SetFont(L"Segoe UI", size, true);
         const float pad = is_close ? 4.0f : 10.0f;
@@ -803,19 +794,15 @@ void FlyoutWindow::Render() {
         const float width = m_renderer->MeasureText(shown).width;
         const float x = (rect.left + rect.right - width) / 2;
         const float y = (rect.top + rect.bottom - size * 1.55f) / 2;
-        const auto color = !enabled ? muted
-                         : style == ButtonStyle::Destructive ? D2D1::ColorF(0xFFD6DA)
-                         : style == ButtonStyle::CloseCriticalBox ? (hover ? D2D1::ColorF(0xFFE1E5) : D2D1::ColorF(0xFF8C96))
-                         : (style == ButtonStyle::CloseBox && hover) ? D2D1::ColorF(0xFFC2C8)
-                         : selected ? D2D1::ColorF(0xBFE6FF) : ink;
+        const auto color = !enabled ? muted : danger ? m_palette.Ink(0xFF9AA4) : primary ? m_palette.OnAccent() : ink;
         m_renderer->DrawText(shown, D2D1::RectF(x, y, x + width + 1, y + size * 1.55f + 2), color);
         if (enabled) reg(rect, id);
     };
     auto draw_critical_mark = [&](float x, float y) {
-        m_renderer->FillRoundedRect(D2D1::RectF(x, y, x + 14.0f, y + 14.0f), 4.0f, D2D1::ColorF(0x521F2A));
-        m_renderer->DrawRoundedRect(D2D1::RectF(x + 0.5f, y + 0.5f, x + 13.5f, y + 13.5f), 4.0f, D2D1::ColorF(0xFF5A6B), 1.0f);
+        m_renderer->FillRoundedRect(D2D1::RectF(x, y, x + 14.0f, y + 14.0f), 4.0f, m_palette.Surface(0x521F2A));
+        m_renderer->DrawRoundedRect(D2D1::RectF(x + 0.5f, y + 0.5f, x + 13.5f, y + 13.5f), 4.0f, m_palette.Border(0xFF5A6B), 1.0f);
         m_renderer->SetFont(L"Segoe UI", 10.0f, true);
-        m_renderer->DrawText(L"!", D2D1::RectF(x + 5.0f, y - 0.5f, x + 13.0f, y + 14.0f), D2D1::ColorF(0xFF9AA4));
+        m_renderer->DrawText(L"!", D2D1::RectF(x + 5.0f, y - 0.5f, x + 13.0f, y + 14.0f), m_palette.Ink(0xFF9AA4));
     };
     auto meter = [&](float x, float y, float width, double percent, D2D1_COLOR_F color) {
         surface(D2D1::RectF(x, y, x + width, y + 4), 0x22304A, 2);
@@ -831,8 +818,8 @@ void FlyoutWindow::Render() {
         m_kill_actions.push_back({id, process});
     };
 
-    m_renderer->FillGradientRoundedRect(D2D1::RectF(0, 0, float(m_width), 68), 0, D2D1::ColorF(0x101A2F), D2D1::ColorF(0x0B111E));
-    m_renderer->DrawRoundedRect(D2D1::RectF(.5f, .5f, float(m_width) - .5f, float(m_height) - .5f), 13, D2D1::ColorF(0x283957), 1);
+    m_palette.DrawRail(*m_renderer, D2D1::RectF(9, 8, 471, 65), 11);
+    m_renderer->DrawRoundedRect(D2D1::RectF(.5f, .5f, float(m_width) - .5f, float(m_height) - .5f), 13, m_palette.Border(0x394459), 1);
     text(L"Quick Panel", 18, 13, 270, 25, ink, true);
     button(D2D1::RectF(352, 14, 416, 46), 7, m_pinned ? L"Pinned" : L"Pin", ButtonStyle::Quiet, m_pinned);
     button(D2D1::RectF(424, 14, 462, 46), 3, L"\u00D7", ButtonStyle::Quiet, false, true, 17);
@@ -856,7 +843,6 @@ void FlyoutWindow::Render() {
         }
         return mem;
     };
-    card(D2D1::RectF(18, 71, 462, 123));
     auto usage_color = [&](double pct, double warn_at, double high_at, D2D1_COLOR_F normal) -> D2D1_COLOR_F {
         if (!std::isfinite(pct) || pct < 0.0) return normal;
         if (pct >= high_at) return coral;
@@ -869,14 +855,13 @@ void FlyoutWindow::Render() {
     const D2D1_COLOR_F metricColors[] = {
         cyan,
         mint,
-        usage_color(d.cpu_usage_percent, 65.0, 85.0, blue),
+        usage_color(d.cpu_usage_percent, 65.0, 85.0, m_palette.Accent()),
         usage_color(d.ram_usage_percent, 75.0, 90.0, mint)
     };
     for (int i = 0; i < 4; ++i) {
         const float left = 18 + i * 111.0f;
         const D2D1_RECT_F cardRect = D2D1::RectF(left + 2, 73, left + 109, 121);
-        if (m_hover == 30 + i) surface(cardRect, 0x1D2C45, 7);
-        if (i > 0) m_renderer->DrawLine(D2D1::Point2F(left, 83), D2D1::Point2F(left, 111), line, 1);
+        card(cardRect, m_hover == 30 + i);
         text(metricLabels[i], left + 11, 76, 92, 11, muted);
         text(m_has_data ? metricValues[i] : L"\u2014", left + 11, 93, 92, 16, metricColors[i], true);
     }
@@ -884,7 +869,7 @@ void FlyoutWindow::Render() {
     const wchar_t* tabs[] = {L"Overview", L"Processes", L"Storage"};
     for (int i = 0; i < 3; ++i) {
         const float x = 18 + i * 150.0f;
-        button(D2D1::RectF(x, 132, x + 144, 166), 4 + i, tabs[i], ButtonStyle::Tab, m_page == i, true, 13);
+        button(D2D1::RectF(x, 132, x + 144, 166), 4 + i, tabs[i], ButtonStyle::Quiet, m_page == i, true, 13);
     }
     for (int i = 0; i < 4; ++i) {
         const float left = 18 + i * 111.0f;
@@ -902,6 +887,7 @@ void FlyoutWindow::Render() {
         button(D2D1::RectF(228, 175, 326, 204), 16, L"Highest GPU", ButtonStyle::Quiet, m_process_sort == ProcessSort::Gpu, true, 11.5f);
         const auto count = m_top_processes.size();
         right(std::format(L"{} {}", count, count == 1 ? L"process" : L"processes"), kContentRight, 181, 118, 11.5f, muted);
+        card(D2D1::RectF(16, 208, 451, kViewportBottom + 3));
         text(L"Process / PID", 28, 212, 142, 11, muted, true);
         right(L"CPU", 224, 212, 48, 11, m_process_sort == ProcessSort::Cpu ? blue : muted, true);
         right(L"GPU", 278, 212, 48, 11, m_process_sort == ProcessSort::Gpu ? violet : muted, true);
@@ -1089,7 +1075,7 @@ void FlyoutWindow::Render() {
             const int id = 100 + disk.letter - L'A';
             const bool lowSpace = disk.used_pct >= 90;
             const auto rect = D2D1::RectF(18, y, kContentRight, y + 69);
-            card(rect, m_hover == id ? 0x1B2942 : 0x131D2F, m_hover == id ? 0x3A5888 : 0x22314A);
+            card(rect, m_hover == id);
             surface(D2D1::RectF(29, y + 10, 63, y + 44), 0x1E2F4D, 7);
             text(std::wstring(1, disk.letter) + L":", 37, y + 16, 23, 14, blue, true);
             text(disk.label, 75, y + 5, 279, 14, ink, true);
@@ -1113,7 +1099,7 @@ void FlyoutWindow::Render() {
         surface(ScrollThumb(), m_scroll_dragging ? 0x38BDF8 : 0x4E6991, 2.5f);
     }
 
-    rule(18, 462, 558);
+    m_palette.DrawRail(*m_renderer, D2D1::RectF(9, 558, 471, 623), 10);
     button(D2D1::RectF(18, 568, 107, 603), 0, L"Copy IP");
     button(D2D1::RectF(113, 568, 218, 603), 1, L"Data usage", ButtonStyle::Filled);
     button(D2D1::RectF(224, 568, 359, 603), 2, L"Task Manager");
@@ -1125,10 +1111,12 @@ void FlyoutWindow::Render() {
         m_controls.clear();
         m_renderer->FillRoundedRect(D2D1::RectF(0, 0, float(m_width), float(m_height)), 0, D2D1::ColorF(0x050912, .88f));
         if (m_service_picker) {
-            card(D2D1::RectF(20, 96, 460, 534), 0x131D2F, 0xD94B5E);
-            text(L"Choose a service to stop", 34, 108, 411, 21, D2D1::ColorF(0xFF8C96), true);
+            const auto dialog = D2D1::RectF(20, 96, 460, 534);
+            card(dialog);
+            m_renderer->DrawRoundedRect(dialog, 10, m_palette.Border(0xD94B5E));
+            text(L"Choose a service to stop", 34, 108, 411, 21, m_palette.Ink(0xFF8C96), true);
             text(m_pending_kill.display_name, 34, 142, 411, 14.5f, blue, true);
-            text(L"Warning: Stopping Windows services can cause issues in your laptop.", 34, 168, 411, 12, D2D1::ColorF(0xFF9AA4), true);
+            text(L"Warning: Stopping Windows services can cause issues in your laptop.", 34, 168, 411, 12, m_palette.Ink(0xFF9AA4), true);
             for (int i = 0; i < 4; ++i) {
                 const size_t index = m_service_page * 4 + i;
                 if (index >= m_service_options.size()) break;
@@ -1145,22 +1133,24 @@ void FlyoutWindow::Render() {
                 IsSystemCriticalProcess(m_pending_kill.name, m_pending_kill.executable_path, m_pending_kill.is_service);
             if (critical_warn) {
                 const float top = (m_height - 260) / 2.0f;
-                card(D2D1::RectF(26, top, 454, top + 260), 0x131D2F, 0xFF5A6B);
-                text(L"Warning: Important system item", 42, top + 16, 396, 21, D2D1::ColorF(0xFF7A85), true);
+                const auto dialog = D2D1::RectF(26, top, 454, top + 260);
+                card(dialog);
+                m_renderer->DrawRoundedRect(dialog, 10, m_palette.Border(0xFF5A6B));
+                text(L"Warning: Important system item", 42, top + 16, 396, 21, m_palette.Ink(0xFF7A85), true);
                 const auto& name = m_pending_kill.display_name.empty() ? m_pending_kill.name : m_pending_kill.display_name;
                 text(name, 42, top + 52, 396, 15.5f, blue, true);
                 text(m_pending_targets.size() > 1 ? std::format(L"{} processes will close", m_pending_targets.size()) :
                      m_pending_kill.is_service ? L"Service: " + m_pending_kill.service_name : std::format(L"PID {}", m_pending_kill.pid),
                      42, top + 77, 396, 12.5f, muted);
                 surface(D2D1::RectF(42, top + 108, 438, top + 172), 0x3A1A23, 8);
-                m_renderer->DrawRoundedRect(D2D1::RectF(42.5f, top + 108.5f, 437.5f, top + 171.5f), 8, D2D1::ColorF(0xD94B5E), 1.0f);
-                text(L"Not recommended to close.", 54, top + 116, 372, 13, D2D1::ColorF(0xFF9AA4), true);
-                text(L"Closing this can make issues or crashes in your laptop.", 54, top + 139, 372, 12, D2D1::ColorF(0xFFD4D8));
+                m_renderer->DrawRoundedRect(D2D1::RectF(42.5f, top + 108.5f, 437.5f, top + 171.5f), 8, m_palette.Border(0xD94B5E), 1.0f);
+                text(L"Not recommended to close.", 54, top + 116, 372, 13, m_palette.Ink(0xFF9AA4), true);
+                text(L"Closing this can make issues or crashes in your laptop.", 54, top + 139, 372, 12, m_palette.Ink(0xFFD4D8));
                 button(D2D1::RectF(196, top + 196, 316, top + 236), 50, m_pending_kill.is_service ? L"Stop anyway" : L"Close anyway", ButtonStyle::Destructive);
                 button(D2D1::RectF(324, top + 196, 438, top + 236), 51, L"Cancel", ButtonStyle::Quiet, true);
             } else {
                 const float top = (m_height - 230) / 2.0f;
-                card(D2D1::RectF(26, top, 454, top + 230), 0x131D2F, 0x2F4366);
+                card(D2D1::RectF(26, top, 454, top + 230));
                 text(m_pending_kill.is_service ? L"Stop this service?" : L"Force close this app?", 42, top + 16, 396, 22, ink, true);
                 const auto& name = m_pending_kill.display_name.empty() ? m_pending_kill.name : m_pending_kill.display_name;
                 text(name, 42, top + 55, 396, 16, blue, true);

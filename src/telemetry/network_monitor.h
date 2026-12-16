@@ -5,6 +5,12 @@
 
 namespace tmp {
 
+struct NetworkAdapterOption {
+    std::wstring id;
+    std::wstring label;
+    bool connected;
+};
+
 class NetworkMonitor {
 public:
     explicit NetworkMonitor(const std::wstring& adapter_filter = {});
@@ -25,7 +31,7 @@ public:
     bool IsConnected()              const { return m_adapter_connected; }
     bool IsManualSelection()        const { return m_is_manual_selection; }
 
-    std::vector<std::wstring> GetAvailableAdapters() const;
+    static std::vector<NetworkAdapterOption> GetAvailableAdapters();
     void SetAdapterFilter(const std::wstring& name);
     void UpdateLocalIP();
 
@@ -33,11 +39,10 @@ public:
     void PollWithTable(PMIB_IF_TABLE2 table, std::chrono::steady_clock::time_point now);
 
 private:
-    void SelectAdapter(PMIB_IF_TABLE2 table);
+    const MIB_IF_ROW2* SelectAdapter(const MIB_IF_TABLE2& table) const;
     void ResetBaseline(const MIB_IF_ROW2& row, std::chrono::steady_clock::time_point now);
     void ComputeRates(const MIB_IF_ROW2& row, std::chrono::steady_clock::time_point now);
     void MarkDisconnected();
-    bool MatchesFilter(const MIB_IF_ROW2& row, const std::wstring& filter) const;
 
     std::wstring m_adapter_filter;
     std::wstring m_adapter_name;

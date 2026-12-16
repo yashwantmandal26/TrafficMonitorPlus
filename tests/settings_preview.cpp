@@ -1,12 +1,17 @@
 #include "windows/settings_window.h"
 
-int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int) {
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR args,int) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
     INITCOMMONCONTROLSEX common{sizeof(common),ICC_STANDARD_CLASSES};InitCommonControlsEx(&common);
     tmp::Settings settings=tmp::Settings::GetDefaults();
     tmp::SettingsWindow window;
     if(!window.Init(instance))return 1;
+    if (std::wstring_view(args) == L"--light") settings.theme = L"light";
+    const auto apply_theme = [&](const tmp::Settings& value) { window.SetDarkAppearance(value.theme != L"light", true); };
+    apply_theme(settings);
+    window.on_layout_preview = apply_theme;
+    window.on_preview_finished = [&] { apply_theme(settings); };
     window.live_settings=[&](){return settings;};
     window.on_settings_changed=[&](const tmp::Settings& value){settings=value;return true;};
     // Explicit preview fixture; never used by the production application.

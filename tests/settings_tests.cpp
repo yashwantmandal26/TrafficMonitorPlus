@@ -9,6 +9,24 @@ int main() {
     auto check = [&](bool ok, const char* name) { if (!ok) { std::cerr << name << '\n'; ++failures; } };
     fs::create_directories(dir);
     auto settings = tmp::Settings::GetDefaults();
+    {
+        auto battery_only = settings;
+        for (auto& [item, metric] : battery_only.items) metric.enabled = item == tmp::DisplayItem::BatteryWattage;
+        tmp::TelemetryData data;
+        data.has_battery = false;
+        const auto desktop = battery_only.GetWidgetItems(data);
+        check(desktop.size() == 1 && desktop.front().first == tmp::DisplayItem::CpuUsage,
+              "battery-only widget falls back to CPU on a desktop");
+        data.has_battery = true;
+        const auto laptop = battery_only.GetWidgetItems(data);
+        check(laptop.size() == 1 && laptop.front().first == tmp::DisplayItem::BatteryWattage,
+              "battery-only preference remains intact when a battery is present");
+        battery_only.items.at(tmp::DisplayItem::DownloadSpeed).enabled = true;
+        data.has_battery = false;
+        const auto mixed = battery_only.GetWidgetItems(data);
+        check(mixed.size() == 1 && mixed.front().first == tmp::DisplayItem::DownloadSpeed,
+              "desktop keeps configured network metrics when it hides battery watts");
+    }
     auto live = settings, draft = settings;
     live.items[tmp::DisplayItem::UploadSpeed].enabled = false;
     live.widget_x = 240;
@@ -41,10 +59,17 @@ int main() {
     settings.items[tmp::DisplayItem::GpuUsage].show_unit = false;
     settings.items[tmp::DisplayItem::GpuUsage].order = -1;
     settings.taskbar_offset_x = -20;
+    settings.taskbar_monitor = LR"(\\.\DISPLAY2)";
+    settings.battery_saver = true;
+    settings.auto_select_adapter = false;
+    settings.adapter_name = L"{0000002a-0000-0000-0000-000000000000}";
     check(settings.SaveToFile(path), "save");
     auto loaded = tmp::Settings::LoadFromFile(path);
     check(loaded.font_family == settings.font_family && loaded.widget_x == -500 && !loaded.auto_start &&
         !loaded.show_unit_signs && loaded.stat_value_gap == 3, "round trip");
+    check(loaded.taskbar_monitor == settings.taskbar_monitor && loaded.battery_saver &&
+          !loaded.auto_select_adapter && loaded.adapter_name == settings.adapter_name,
+          "monitor, battery saver and interface identity round trip");
     check(loaded.items[tmp::DisplayItem::GpuUsage].font_size == 17 && loaded.items[tmp::DisplayItem::GpuUsage].value_width == 100 &&
         loaded.items[tmp::DisplayItem::GpuUsage].label_gap == 5 && loaded.items[tmp::DisplayItem::GpuUsage].offset_x == 8 &&
         !loaded.items[tmp::DisplayItem::GpuUsage].show_unit && loaded.items[tmp::DisplayItem::CpuUsage].show_unit &&

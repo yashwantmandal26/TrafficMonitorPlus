@@ -189,7 +189,7 @@ bool TaskbarHost::Init(HINSTANCE hinstance) {
     }
 
     // Try to find Shell_TrayWnd if Explorer is already running
-    hwnd_taskbar_ = FindWindowW(L"Shell_TrayWnd", nullptr);
+    hwnd_taskbar_ = FindShellTaskbar();
     if (hwnd_taskbar_) {
         hwnd_notify_ = FindWindowExW(hwnd_taskbar_, nullptr, L"TrayNotifyWnd", nullptr);
     }
@@ -446,9 +446,38 @@ bool TaskbarHost::CanDisplayOverFullscreen(const RECT& tray, const RECT& monitor
            IsWindowAbove(hwnd_taskbar_, foreground) || IsTaskbarExposedAtPoints(hwnd_taskbar_, tray);
 }
 
+std::vector<std::pair<std::wstring, std::wstring>> TaskbarHost::GetMonitorOptions() {
+    std::vector<std::pair<std::wstring, std::wstring>> options;
+    for (HWND hwnd = nullptr; (hwnd = FindWindowExW(nullptr, hwnd, L"Shell_SecondaryTrayWnd", nullptr));) {
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof(info);
+        if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &info))
+            options.emplace_back(info.szDevice, info.szDevice);
+    }
+    return options;
+}
+
+HWND TaskbarHost::FindShellTaskbar() const {
+    if (!preferred_monitor_.empty()) {
+        for (HWND hwnd = nullptr; (hwnd = FindWindowExW(nullptr, hwnd, L"Shell_SecondaryTrayWnd", nullptr));) {
+            MONITORINFOEXW info{};
+            info.cbSize = sizeof(info);
+            if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL), &info) &&
+                preferred_monitor_ == info.szDevice) return hwnd;
+        }
+    }
+    return FindWindowW(L"Shell_TrayWnd", nullptr);
+}
+
+void TaskbarHost::SetMonitor(const std::wstring& device) {
+    if (preferred_monitor_ == device) return;
+    preferred_monitor_ = device;
+    UpdatePosition();
+}
+
 void TaskbarHost::RepositionInTaskbar() {
     if (!IsWindow(hwnd_) || !IsWindow(input_hwnd_)) return;
-    const HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+    const HWND taskbar = FindShellTaskbar();
     if (taskbar != hwnd_taskbar_) {
         hwnd_taskbar_ = taskbar;
         hwnd_notify_ = nullptr;
@@ -539,7 +568,7 @@ void TaskbarHost::RepositionInTaskbar() {
         target_x = min_x;
     }
 
-    int actual_width = content_width_;
+    int actual_width = (std::min)(content_width_, taskbar_width);
     if (taskbar_height > taskbar_width) {
         actual_width = (std::min)(content_width_, taskbar_width);
         content_height_ = requested_height_ > 0 ? requested_height_ : 36;
@@ -553,7 +582,9 @@ void TaskbarHost::RepositionInTaskbar() {
     target_x = std::clamp(target_x, static_cast<int>(rcTaskbar.left), (std::max)(static_cast<int>(rcTaskbar.left), static_cast<int>(rcTaskbar.right) - actual_width));
     // User Y offsets may lift the widget above the taskbar. Keep it on its
     // monitor rather than clamping every requested offset into a six-pixel gap.
-    target_y = (std::max)(static_cast<int>(monitor.rcMonitor.top), target_y);
+    content_height_ = (std::min)(content_height_, static_cast<int>(monitor.rcMonitor.bottom - monitor.rcMonitor.top));
+    target_y = std::clamp(target_y, static_cast<int>(monitor.rcMonitor.top),
+                         static_cast<int>(monitor.rcMonitor.bottom) - content_height_);
 
     const bool geom_changed = (target_x != last_target_x_ || target_y != last_target_y_ ||
                                actual_width != last_width_ || content_height_ != last_height_);

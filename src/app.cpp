@@ -123,12 +123,9 @@ bool App::Init(HINSTANCE hInstance) {
     m_shutting_down = false;
     m_worker_state = std::make_shared<UsageWorkerState>();
 
-    // Detect Windows version and theme
-    m_winver = GetWindowsVersion();
-
-    // Initialize Theme
+    // The taskbar readout uses the Windows shell palette.
     m_theme = std::make_unique<Theme>();
-    m_theme->Init(m_winver.is_dark_theme);
+    m_theme->Init(IsTaskbarDarkTheme());
 
     // Load or initialize Settings
     fs::path cfgPath = GetConfigPath();
@@ -140,13 +137,6 @@ bool App::Init(HINSTANCE hInstance) {
         m_settings->SaveToFile(cfgPath);
     } else {
         m_settings = std::make_unique<Settings>(Settings::LoadFromFile(cfgPath));
-    }
-
-    // Apply explicit theme override if configured
-    if (m_settings->theme == L"dark") {
-        m_theme->SetDarkMode(true);
-    } else if (m_settings->theme == L"light") {
-        m_theme->SetDarkMode(false);
     }
 
     // Auto-start registration on fresh start if enabled
@@ -161,10 +151,11 @@ bool App::Init(HINSTANCE hInstance) {
     m_telemetry = std::make_unique<TelemetryEngine>();
     m_telemetry->SetPollInterval(m_settings->poll_interval_ms);
     m_telemetry->SetTemperatureRequests(m_settings->items[DisplayItem::CpuTemp].enabled,m_settings->items[DisplayItem::GpuTemp].enabled);
-    m_telemetry->Init();
     if (!m_settings->auto_select_adapter && !m_settings->adapter_name.empty()) {
         m_telemetry->SetAdapterFilter(m_settings->adapter_name);
     }
+    m_telemetry->Init();
+    m_telemetry->StartPolling();
 
     // Initialize System Tray Icon with embedded custom logo
     HICON hAppIcon = static_cast<HICON>(LoadImageW(
@@ -183,10 +174,11 @@ bool App::Init(HINSTANCE hInstance) {
     m_tray->on_menu_dismissed=[this](){if(m_taskbar)m_taskbar->RestoreAfterPopup();};
     m_tray->Init(m_hMsgWnd, hAppIcon);
     m_tray->UpdateTooltip(L"TrafficMonitorPlus");
-    if (!startup_ready) m_tray->ShowNotification(L"Startup needs administrator setup", L"Restart this app as administrator once to configure elevated sign-in startup for temperature sensors.");
+    if (!startup_ready) m_tray->ShowNotification(L"Startup registration failed", L"Open Startup & updates to check Windows sign-in startup.");
 
     // Initialize Taskbar Display Mode
     m_taskbar = std::make_unique<TaskbarHost>();
+    m_taskbar->SetMonitor(m_settings->taskbar_monitor);
     m_taskbar->SetHideOnFullscreen(m_settings->hide_on_fullscreen);
     if (m_taskbar->Init(m_hInstance)) {
         m_taskbar_renderer = std::make_unique<D2DRenderer>();
@@ -246,9 +238,17 @@ bool App::Init(HINSTANCE hInstance) {
     // Initialize Settings Hub Window
     m_settings_window = std::make_unique<SettingsWindow>();
     m_settings_window->Init(m_hInstance);
+    UpdateWindowThemes(*m_settings);
     m_settings_window->on_layout_preview=[this](const Settings& draft){PreviewLayout(&draft);};
     m_settings_window->on_preview_finished=[this](){PreviewLayout(nullptr);};
     m_settings_window->live_settings = [this]() { return *m_settings; };
+    m_settings_window->network_options = [] {
+        std::vector<std::pair<std::wstring, std::wstring>> options;
+        for (const auto& adapter : NetworkMonitor::GetAvailableAdapters())
+            options.emplace_back(adapter.id, adapter.label + (adapter.connected ? L"" : L" (disconnected)"));
+        return options;
+    };
+    m_settings_window->taskbar_options = TaskbarHost::GetMonitorOptions;
     m_settings_window->data_snapshot = [this]() { return m_telemetry->GetLatestData(); };
     m_settings_window->usage_snapshot = [this]() {
         const auto date = UsageHistory::LocalDate();
@@ -266,7 +266,12 @@ bool App::Init(HINSTANCE hInstance) {
         ShellExecuteW(m_hMsgWnd, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     };
     m_settings_window->on_sensor_status = [this]() { OnMenuCommand(IDM_SENSOR_STATUS); };
-    m_settings_window->on_repair_startup = [this]() { OnMenuCommand(IDM_SENSOR_ADMIN); };
+    m_settings_window->on_repair_startup = [this]() {
+        if (!AutoStart::Enable(AutoStart::GetCurrentExePath()))
+            MessageBoxW(m_settings_window->GetHwnd(), L"Could not register Windows sign-in startup.",
+                        L"Startup settings", MB_OK | MB_ICONERROR);
+    };
+    m_settings_window->on_elevate_sensors = [this]() { OnMenuCommand(IDM_SENSOR_ADMIN); };
     m_settings_window->available_update_version = [this]() {
         return m_latest_update.update_available ? m_latest_update.latest_version : std::wstring{};
     };
@@ -291,7 +296,7 @@ bool App::Init(HINSTANCE hInstance) {
         if (autostart_changed) {
             const bool ok = s.auto_start ? AutoStart::Enable(AutoStart::GetCurrentExePath()) : AutoStart::Disable();
             if (!ok) {
-                MessageBoxW(m_hMsgWnd, L"Could not update Windows startup. Restart this app as administrator, then apply again.", L"Startup settings", MB_OK | MB_ICONERROR);
+                MessageBoxW(m_hMsgWnd, L"Could not update Windows startup. If an elevated startup task is configured, try again as administrator.", L"Startup settings", MB_OK | MB_ICONERROR);
                 return false;
             }
             autostart_succeeded = true;
@@ -313,23 +318,24 @@ bool App::Init(HINSTANCE hInstance) {
         if (!m_taskbar) OnMenuCommand(IDM_SHOW_TASKBAR);
         *m_settings = applied;
         m_settings->SaveToFile(GetConfigPath());
-        if (m_taskbar) m_taskbar->SetHideOnFullscreen(s.hide_on_fullscreen);
+        if (m_taskbar) {
+            m_taskbar->SetHideOnFullscreen(s.hide_on_fullscreen);
+            m_taskbar->SetMonitor(s.taskbar_monitor);
+        }
         if (m_taskbar_renderer)
             m_taskbar_renderer->SetFont(s.font_family, static_cast<float>(s.font_size), s.font_bold);
         m_text_renderer->SetSpeedFormat(s.compact, s.speed_unit_bits, s.speed_unit);
         m_text_renderer->SetShowUnitSigns(s.show_unit_signs);
         m_text_renderer->SetStatValueGap(s.stat_value_gap);
-        m_theme->SetDarkMode(s.theme == L"dark" || (s.theme == L"auto" && IsSystemDarkTheme()));
+        UpdateWindowThemes(s);
         m_telemetry->SetAdapterFilter(s.auto_select_adapter ? L"" : s.adapter_name);
-        m_telemetry->SetPollInterval(s.poll_interval_ms);
         m_telemetry->SetTemperatureRequests(s.items.at(DisplayItem::CpuTemp).enabled,s.items.at(DisplayItem::GpuTemp).enabled);
         StartUpdateCheck();
         if (!s.check_updates) {
             m_update_notice.clear();
             m_latest_update = UpdateInfo{};
         }
-        if (m_timer_id) KillTimer(m_hMsgWnd, m_timer_id);
-        m_timer_id = SetTimer(m_hMsgWnd, TIMER_ID, s.poll_interval_ms, nullptr);
+        RefreshPollingInterval();
         if (m_taskbar) {
             m_taskbar->SetOffset(s.taskbar_offset_x, s.taskbar_offset_y);
             m_taskbar->UpdatePosition();
@@ -347,7 +353,7 @@ bool App::Init(HINSTANCE hInstance) {
     StartUpdateCheck();
 
     // Match the UI refresh timer to the selected telemetry interval.
-    m_timer_id = SetTimer(m_hMsgWnd, TIMER_ID, m_settings->poll_interval_ms, nullptr);
+    RefreshPollingInterval();
 
     // Initial immediate poll & render
     OnTimer();
@@ -360,11 +366,14 @@ bool App::Init(HINSTANCE hInstance) {
 // ────────────────────────────────────────────────────────
 void App::StartUpdateCheck(bool manual) {
     if (!manual && !m_settings->check_updates) return;
+    m_manual_update_check |= manual;
+    if (m_update_check_pending) return;
+    m_update_check_pending = true;
     if (!m_updater) m_updater = std::make_unique<Updater>();
-    m_updater->CheckForUpdatesAsync([this, manual](const UpdateInfo& info) {
+    m_updater->CheckForUpdatesAsync([this](const UpdateInfo& info) {
         if (!m_hMsgWnd || m_shutting_down.load()) return;
         auto payload = new UpdateInfo(info);
-        if (!PostMessageW(m_hMsgWnd, WM_APP + 20, manual ? 1 : 0, reinterpret_cast<LPARAM>(payload))) {
+        if (!PostMessageW(m_hMsgWnd, WM_APP + 20, 0, reinterpret_cast<LPARAM>(payload))) {
             delete payload;
         }
     });
@@ -450,6 +459,8 @@ LRESULT CALLBACK App::MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
     }
     switch (msg) {
         case WM_POWERBROADCAST:
+            if (wParam == PBT_APMPOWERSTATUSCHANGE || wParam == PBT_APMRESUMEAUTOMATIC)
+                app.RefreshPollingInterval();
             if (wParam == PBT_APMRESUMEAUTOMATIC && app.m_taskbar) {
                 app.m_taskbar->UpdatePosition();
                 app.m_taskbar->RestoreAfterPopup();
@@ -460,8 +471,20 @@ LRESULT CALLBACK App::MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             return 0;
         case WM_APP + 20: {
             std::unique_ptr<UpdateInfo> info(reinterpret_cast<UpdateInfo*>(lParam));
-            const bool manual = (wParam != 0);
+            app.m_update_check_pending = false;
+            const bool manual = std::exchange(app.m_manual_update_check, false);
             if (!info || app.m_shutting_down.load()) return 0;
+            if (!info->check_succeeded) {
+                if (manual) {
+                    const HWND owner = app.m_settings_window && app.m_settings_window->IsVisible()
+                        ? app.m_settings_window->GetHwnd() : app.m_hMsgWnd;
+                    if (MessageBoxW(owner, L"Could not check for updates. Check your connection and try again.",
+                                    L"Update check failed", MB_RETRYCANCEL | MB_ICONWARNING) == IDRETRY)
+                        app.StartUpdateCheck(true);
+                }
+                return 0;
+            }
+            if (!manual && !app.m_settings->check_updates) return 0;
             if (!info->update_available) {
                 app.m_latest_update = UpdateInfo{};
                 app.m_update_notice.clear();
@@ -552,8 +575,13 @@ LRESULT CALLBACK App::MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 if (!app.m_shutting_down.load() && app.m_hover_pending && app.m_usage_hover_card &&
                     !app.m_menu_open && !(app.m_flyout && app.m_flyout->IsVisible())) {
                     app.m_hover_pending = false;
-                    if (app.m_telemetry) app.UpdateTaskbarTooltip(app.m_telemetry->GetLatestData());
-                    app.m_usage_hover_card->ShowAt(app.m_hover_anchor, app.m_hover_above);
+                    if (app.m_hover_metric != DisplayItem::_Count) {
+                        if (app.m_process_monitor) app.m_process_monitor->Poll();
+                        app.UpdateTaskbarHoverProcesses();
+                    } else if (app.m_telemetry) {
+                        app.UpdateTaskbarTooltip(app.m_telemetry->GetLatestData());
+                    }
+                    app.m_usage_hover_card->ShowAt(app.m_hover_anchor, app.m_hover_above, app.m_hover_metric);
                 }
                 return 0;
             }
@@ -580,15 +608,22 @@ LRESULT CALLBACK App::MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
             }
             break;
 
+        case WM_SYSCOLORCHANGE:
         case WM_SETTINGCHANGE:
+            if ((msg == WM_SYSCOLORCHANGE || wParam == SPI_SETHIGHCONTRAST) && app.m_settings) {
+                if (app.m_taskbar) InvalidateRect(app.m_taskbar->GetHwnd(), nullptr, FALSE);
+                if (app.m_settings_window && app.m_settings_window->GetHwnd())
+                    InvalidateRect(app.m_settings_window->GetHwnd(), nullptr, TRUE);
+                if (app.m_flyout && app.m_flyout->GetHwnd())
+                    InvalidateRect(app.m_flyout->GetHwnd(), nullptr, FALSE);
+            }
             if (lParam && wcscmp(reinterpret_cast<const wchar_t*>(lParam), L"ImmersiveColorSet") == 0) {
-                if (app.m_settings->theme == L"auto") {
-                    bool dark = IsSystemDarkTheme();
-                    app.m_theme->SetDarkMode(dark);
-                    if (app.m_taskbar && app.m_taskbar->IsVisible()) {
-                        InvalidateRect(app.m_taskbar->GetHwnd(), nullptr, FALSE);
-                    }
+                app.m_theme->SetDarkMode(IsTaskbarDarkTheme());
+                if (app.m_taskbar && app.m_taskbar->IsVisible()) {
+                    InvalidateRect(app.m_taskbar->GetHwnd(), nullptr, FALSE);
                 }
+                const Settings& view = app.m_visual_preview ? *app.m_visual_preview : *app.m_settings;
+                app.UpdateWindowThemes(view);
             }
             break;
 
@@ -625,7 +660,9 @@ void App::Shutdown() {
         Sleep(10);
     }
 
+    if (m_history_save.valid()) m_history_save.wait();
     if (m_telemetry) {
+        m_telemetry->StopPolling();
         const auto data = m_telemetry->GetLatestData();
         m_usage.Observe(UsageHistory::LocalDate(), data.total_session_download, data.total_session_upload);
         m_usage.Save(GetConfigPath().parent_path() / L"usage-history.json");
@@ -823,9 +860,20 @@ void App::RequestDetailedUsageAsync(UsageTimeRange range, UsageNetworkScope scop
     }
 }
 
+void App::RefreshPollingInterval() {
+    if (!m_settings || !m_hMsgWnd) return;
+    SYSTEM_POWER_STATUS power{};
+    const bool on_battery = GetSystemPowerStatus(&power) && power.ACLineStatus == 0 &&
+        power.BatteryFlag != 128;
+    m_power_saving = m_settings->battery_saver && on_battery;
+    const int interval = m_power_saving ? (std::max)(m_settings->poll_interval_ms, 3000)
+                                        : m_settings->poll_interval_ms;
+    if (m_telemetry) m_telemetry->SetPollInterval(interval);
+    m_timer_id = SetTimer(m_hMsgWnd, TIMER_ID, interval, nullptr);
+}
+
 void App::OnTimer() {
     if (m_telemetry) {
-        m_telemetry->Poll();
         const auto data = m_telemetry->GetLatestData();
         m_usage.Observe(UsageHistory::LocalDate(), data.total_session_download, data.total_session_upload);
         const auto now = std::chrono::steady_clock::now();
@@ -834,9 +882,27 @@ void App::OnTimer() {
             RefreshWindowsUsageAsync();
         }
         UpdateTaskbarTooltip(data);
-        if (now - m_usage_saved >= std::chrono::seconds(30)) {
-            m_usage.Save(GetConfigPath().parent_path() / L"usage-history.json");
-            if(m_live_network)m_live_network->SaveHistory(GetConfigPath().parent_path()/L"live-app-usage.json");
+        if (m_history_save.valid() && m_history_save.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            try {
+                m_usage.SetSaveStatus(m_history_save.get());
+            } catch (...) {
+                m_usage.SetSaveStatus(L"History could not be saved.");
+            }
+        }
+        if (!m_history_save.valid() && now - m_usage_saved >= std::chrono::seconds(30)) {
+            const auto folder = GetConfigPath().parent_path();
+            try {
+                auto save_live = m_live_network
+                    ? m_live_network->PrepareHistorySave(folder / L"live-app-usage.json") : std::function<bool()>{};
+                m_history_save = std::async(std::launch::async,
+                    [snapshot = m_usage, folder, save_live = std::move(save_live)]() mutable {
+                        snapshot.Save(folder / L"usage-history.json");
+                        if (save_live) save_live();
+                        return snapshot.Status();
+                    });
+            } catch (...) {
+                m_usage.SetSaveStatus(L"History could not be saved.");
+            }
             m_usage_saved = now;
         }
     }
@@ -844,10 +910,13 @@ void App::OnTimer() {
     if(m_live_network){m_live_network->Poll();if(m_flyout)m_flyout->UpdateLiveNetwork(m_live_network->Snapshot());}
     if (m_process_monitor) {
         const auto now_proc = std::chrono::steady_clock::now();
-        if ((m_flyout && m_flyout->IsVisible()) || now_proc - m_last_bg_process_poll >= std::chrono::seconds(3)) {
-            m_last_bg_process_poll = now_proc;
-            m_process_monitor->Poll();
-        }
+        const bool process_hover = m_hover_metric != DisplayItem::_Count &&
+            m_usage_hover_card && m_usage_hover_card->IsVisible();
+        const bool request_sample = process_hover || (m_flyout && m_flyout->IsVisible()) ||
+            now_proc - m_last_bg_process_poll >= std::chrono::seconds(m_power_saving ? 30 : 10);
+        if (request_sample) m_last_bg_process_poll = now_proc;
+        m_process_monitor->Poll(request_sample);
+        if (process_hover) UpdateTaskbarHoverProcesses();
     }
     if (m_settings_window) m_settings_window->RefreshReadouts();
 
@@ -885,7 +954,7 @@ void App::OnTimer() {
         }
     }
 
-    if (m_flyout && m_telemetry) {
+    if (m_flyout && m_flyout->IsVisible() && m_telemetry) {
         m_flyout->UpdateData(
             m_telemetry->GetLatestData(),
             BuildProcessSnapshot(),
@@ -962,8 +1031,7 @@ void App::RenderTaskbar(HWND hwnd) {
     m_text_renderer->SetStatValueGap(view.stat_value_gap);
     m_taskbar_renderer->SetFont(view.font_family,static_cast<float>(view.font_size),view.font_bold);
     const auto& data = m_telemetry->GetLatestData();
-    auto enabled_items = view.GetEnabledItemsSorted();
-    FilterMetricsForHardware(enabled_items, data.has_dedicated_gpu);
+    const auto enabled_items = view.GetWidgetItems(data);
 
     m_text_renderer->SetThresholds(view);
     auto render_items = m_text_renderer->PrepareItems(data, enabled_items, view.thermal_colors,
@@ -971,13 +1039,21 @@ void App::RenderTaskbar(HWND hwnd) {
 
     LayoutDirection layout = view.layout;
     RECT taskbarRect{};
-    HWND shellTaskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+    HWND shellTaskbar = m_taskbar->GetShellTaskbar();
     if (shellTaskbar && GetWindowRect(shellTaskbar, &taskbarRect) &&
         taskbarRect.bottom-taskbarRect.top > taskbarRect.right-taskbarRect.left)
         layout = LayoutDirection::Vertical;
     // Buffered offscreen frame. The previous complete frame stays on screen
     // until EndDraw atomically publishes this one.
-    if (!m_taskbar_renderer->BeginDraw()) {
+    HIGHCONTRASTW contrast{sizeof(contrast)};
+    const bool high_contrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    if (high_contrast) {
+        const auto text = Theme::ColorRefToD2D(GetSysColor(COLOR_BTNTEXT));
+        for (auto& item : render_items) item.label_color = item.value_color = text;
+    }
+    if (!m_taskbar_renderer->BeginDraw(high_contrast ? Theme::ColorRefToD2D(GetSysColor(COLOR_BTNFACE))
+                                                     : D2D1::ColorF(0, 0, 0, 0))) {
         return;
     }
 
@@ -1073,8 +1149,20 @@ void App::HandleTaskbarHoverMove(POINT client_px) {
         HandleTaskbarHoverLeave();
         return;
     }
+    const HWND taskbar = m_taskbar->GetHwnd();
+    const float scale = (std::max)(0.5f, DpiHelper::GetScaleFactor(taskbar));
+    const auto hit = TextRenderer::HitTest(m_taskbar_hit_items, client_px.x / scale, client_px.y / scale);
+    auto metric = hit ? hit->item : DisplayItem::_Count;
+    if (metric != DisplayItem::CpuUsage && metric != DisplayItem::RamUsage && metric != DisplayItem::GpuUsage) {
+        metric = DisplayItem::_Count;
+    }
+    if (metric != m_hover_metric) {
+        HandleTaskbarHoverLeave();
+        m_hover_metric = metric;
+    }
+
     RECT rc{};
-    GetWindowRect(m_taskbar->GetHwnd(), &rc);
+    GetWindowRect(taskbar, &rc);
     const bool above = rc.top > 120;
     const POINT anchor{ rc.left + client_px.x, above ? rc.top : rc.bottom };
 
@@ -1092,8 +1180,47 @@ void App::HandleTaskbarHoverMove(POINT client_px) {
 
 void App::HandleTaskbarHoverLeave() {
     m_hover_pending = false;
+    m_hover_metric = DisplayItem::_Count;
     if (m_hMsgWnd) KillTimer(m_hMsgWnd, HOVER_TIMER_ID);
     if (m_usage_hover_card) m_usage_hover_card->Hide();
+}
+
+void App::UpdateTaskbarHoverProcesses() {
+    if (!m_usage_hover_card || !m_process_monitor) return;
+    std::map<DWORD, double> gpu_usage;
+    if (m_hover_metric == DisplayItem::GpuUsage && m_telemetry) {
+        gpu_usage = m_telemetry->GetActiveAdapterProcessGpuUsage();
+    }
+
+    const auto& processes = m_process_monitor->GetAllProcesses();
+    std::vector<std::pair<const ProcessInfo*, double>> ranked;
+    ranked.reserve(processes.size());
+    for (const auto& process : processes) {
+        double usage = process.cpu_percent;
+        if (m_hover_metric == DisplayItem::RamUsage) {
+            usage = static_cast<double>(process.memory_bytes);
+        } else if (m_hover_metric == DisplayItem::GpuUsage) {
+            const auto sample = gpu_usage.find(process.pid);
+            if (sample == gpu_usage.end()) continue;
+            usage = sample->second;
+        }
+        if (std::isfinite(usage) && usage > 0.0) ranked.emplace_back(&process, usage);
+    }
+
+    const size_t count = (std::min)(ranked.size(), size_t{3});
+    std::partial_sort(ranked.begin(), ranked.begin() + count, ranked.end(), [](const auto& a, const auto& b) {
+        if (a.second != b.second) return a.second > b.second;
+        return a.first->pid < b.first->pid;
+    });
+
+    std::vector<HoverProcessRow> rows;
+    for (size_t i = 0; i < count; ++i) {
+        const auto& [process, usage] = ranked[i];
+        auto value = m_hover_metric == DisplayItem::RamUsage ? FormatMemory(process->memory_bytes) :
+                     usage < 0.1 ? L"<0.1%" : std::format(L"{:.1f}%", usage);
+        rows.push_back({process->name, process->pid, std::move(value)});
+    }
+    m_usage_hover_card->UpdateProcesses(std::move(rows));
 }
 
 void App::HandleTaskbarClickAt(POINT client_px) {
@@ -1133,10 +1260,19 @@ void App::HandleTaskbarClickAt(POINT client_px) {
     m_flyout->Show(anchor, above);
 }
 
+void App::UpdateWindowThemes(const Settings& settings) {
+    const bool dark = settings.theme == L"dark" ||
+        (settings.theme == L"auto" && IsSystemDarkTheme());
+    if (m_settings_window) m_settings_window->SetDarkAppearance(dark, m_theme->IsDark());
+    if (m_flyout) m_flyout->SetDarkAppearance(dark);
+    if (m_usage_hover_card) m_usage_hover_card->SetDarkAppearance(dark);
+    if (m_tray) m_tray->SetDarkAppearance(dark);
+}
+
 void App::PreviewLayout(const Settings* draft) {
     if(draft)m_visual_preview=*draft;else m_visual_preview.reset();
     const Settings& appearance=draft?*draft:*m_settings;
-    m_theme->SetDarkMode(appearance.theme==L"dark"||(appearance.theme==L"auto"&&IsSystemDarkTheme()));
+    UpdateWindowThemes(appearance);
     if(draft)m_layout_preview=LayoutPreview{draft->taskbar_offset_x,draft->taskbar_offset_y,draft->item_spacing};
     else m_layout_preview.reset();
     if(m_taskbar){
@@ -1159,7 +1295,6 @@ void App::OnMenuCommand(UINT cmd_id) {
             const auto tracked_month=m_usage.Month(date.substr(0,7));
             const bool month_valid=PreferWindowsUsage(snap.has_month&&snap.query_month==Utf8ToWide(date.substr(0,7)),snap.month,tracked_month);
             const auto month = month_valid ? snap.month : tracked_month;
-            m_usage.Save(GetConfigPath().parent_path() / L"usage-history.json");
             const std::wstring notice = std::wstring(L"Today: ")+(today_valid?L"Windows recorded":L"app-tracked adapter traffic")+
                 L"\nThis month: "+(month_valid?L"Windows recorded":L"app-tracked adapter traffic")+
                 L"\nApp-tracked totals cover time this app was running; history saves across restarts.";
@@ -1182,6 +1317,7 @@ void App::OnMenuCommand(UINT cmd_id) {
                 m_settings->display_mode = DisplayMode::Taskbar;
                 if (!m_taskbar) {
                     m_taskbar = std::make_unique<TaskbarHost>();
+                    m_taskbar->SetMonitor(m_settings->taskbar_monitor);
                     m_taskbar->SetHideOnFullscreen(m_settings->hide_on_fullscreen);
                     m_taskbar->Init(m_hInstance);
                     m_taskbar_renderer = std::make_unique<D2DRenderer>();
@@ -1245,15 +1381,44 @@ void App::OnMenuCommand(UINT cmd_id) {
             break;
         }
 
+        case IDM_RESET_WIDGET: {
+            auto settings = *m_settings;
+            const auto defaults = Settings::GetDefaults();
+            settings.taskbar_offset_x = defaults.taskbar_offset_x;
+            settings.taskbar_offset_y = defaults.taskbar_offset_y;
+            settings.taskbar_monitor.clear();
+            if (!settings.SaveToFile(GetConfigPath())) {
+                MessageBoxW(m_hMsgWnd, L"Could not save the widget position.", L"Settings", MB_OK | MB_ICONERROR);
+                break;
+            }
+            *m_settings = std::move(settings);
+            m_layout_preview.reset();
+            if (m_taskbar) {
+                m_taskbar->SetMonitor(m_settings->taskbar_monitor);
+                m_taskbar->SetOffset(m_settings->taskbar_offset_x, m_settings->taskbar_offset_y);
+            }
+            break;
+        }
+
         case IDM_EXIT:
             Shutdown();
             PostQuitMessage(0);
             break;
 
-        case IDM_SENSOR_STATUS:
-            if (m_telemetry) MessageBoxW(m_hMsgWnd, m_telemetry->GetHardwareStatus().c_str(),
-                L"Hardware sensor status", MB_OK | MB_ICONINFORMATION);
+        case IDM_SENSOR_STATUS: {
+            if (!m_telemetry) break;
+            const auto windows = GetWindowsVersion();
+            const auto data = m_telemetry->GetLatestData();
+            const auto adapter = m_telemetry->GetAdapterName();
+            const auto reports = std::format(L"Windows {}.{} (build {}) · x64\r\n"
+                L"Network adapter: {}\r\nBattery: {}\r\nPolling: {}\r\n\r\n{}",
+                windows.major, windows.minor, windows.build, adapter.empty() ? L"Unavailable" : adapter,
+                data.has_battery ? L"Detected or status unknown" : L"No system battery",
+                m_power_saving ? L"Battery saver" : L"Normal", m_telemetry->GetHardwareStatus());
+            MessageBoxW(m_settings_window && m_settings_window->IsVisible() ? m_settings_window->GetHwnd() : m_hMsgWnd,
+                        reports.c_str(), L"Monitor diagnostics", MB_OK | MB_ICONINFORMATION);
             break;
+        }
 
         case IDM_SENSOR_ADMIN: {
             const auto exe = AutoStart::GetCurrentExePath();

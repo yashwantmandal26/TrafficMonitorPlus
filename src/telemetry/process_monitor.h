@@ -16,10 +16,11 @@ public:
     explicit ProcessMonitor(std::function<std::vector<ProcessInfo>()> sampler = {});
     ~ProcessMonitor();
 
-    void Poll();
+    void Poll(bool request_sample = true);
 
     const std::vector<ProcessInfo>& GetTopCpuProcesses() const { return m_top_cpu; }
     const std::vector<ProcessInfo>& GetProcesses() const { return m_processes; }
+    const std::vector<ProcessInfo>& GetAllProcesses() const { return m_all_processes; }
 
 private:
     std::vector<ProcessInfo> SampleProcesses();
@@ -35,6 +36,7 @@ private:
     std::map<DWORD, ProcessCpuHistory> m_history;
     std::vector<ProcessInfo> m_top_cpu;
     std::vector<ProcessInfo> m_processes;
+    std::vector<ProcessInfo> m_all_processes;
     DWORD m_num_processors = 1;
     std::chrono::steady_clock::time_point m_last_poll;
 };

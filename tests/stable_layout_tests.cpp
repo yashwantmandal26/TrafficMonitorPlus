@@ -177,7 +177,7 @@ int main() {
                 ++failures;
             }
         }
-        // Auto Compact uses the same gutter between every column, including RAM.
+        // Auto Compact adds a small gap between the traffic and CPU columns.
         {
             const float gap = static_cast<float>(settings.item_spacing);
             renderer.BeginDraw();
@@ -190,8 +190,9 @@ int main() {
                 ++failures;
             } else {
                 for (size_t next : {2u, 4u, 6u}) {
-                    if (std::abs(compact_hits[next].rect.left - compact_hits[next - 1].rect.right - gap) > 0.01f) {
-                        std::cerr << "Unequal compact column gap before item " << next << "\n";
+                    const float expected_gap = gap + (next == 2 ? 1.0f : 0.0f);
+                    if (std::abs(compact_hits[next].rect.left - compact_hits[next - 1].rect.right - expected_gap) > 0.01f) {
+                        std::cerr << "Unexpected compact column gap before item " << next << "\n";
                         ++failures;
                     }
                 }

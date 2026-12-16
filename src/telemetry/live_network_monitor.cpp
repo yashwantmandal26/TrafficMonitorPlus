@@ -146,13 +146,34 @@ bool LiveNetworkMonitor::LoadHistory(const fs::path& path) {
         return true;
     } catch(...) {m_history_writable=false;return false;}
 }
+std::function<bool()> LiveNetworkMonitor::PrepareHistorySave(fs::path path) const {
+    if (!m_history_writable || m_day.empty()) return {};
+    return [path = std::move(path), day = m_day, coverage = m_snapshot.coverage_start, totals = m_totals] {
+        using json = nlohmann::json;
+        try {
+            json entries = json::array();
+            for (const auto& [id, row] : totals) {
+                entries.push_back({{"id", WideToUtf8(id)}, {"name", WideToUtf8(row.name)},
+                                   {"download", row.today_download}, {"upload", row.today_upload}});
+            }
+            fs::create_directories(path.parent_path());
+            auto temp = path;
+            temp += L".tmp";
+            std::ofstream file(temp, std::ios::binary | std::ios::trunc);
+            file << json{{"version", 1}, {"date", WideToUtf8(day)}, {"coverage_start", WideToUtf8(coverage)},
+                         {"entries", std::move(entries)}}.dump(2);
+            file.flush();
+            const bool written = file.good();
+            file.close();
+            return written && MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        } catch (...) {
+            return false;
+        }
+    };
+}
+
 bool LiveNetworkMonitor::SaveHistory(const fs::path& path) const {
-    using json=nlohmann::json;if(!m_history_writable||m_day.empty())return false;
-    try {
-        json entries=json::array();for(const auto& [id,row]:m_totals)entries.push_back({{"id",WideToUtf8(id)},{"name",WideToUtf8(row.name)},{"download",row.today_download},{"upload",row.today_upload}});
-        fs::create_directories(path.parent_path());auto temp=path;temp+=L".tmp";
-        std::ofstream file(temp,std::ios::binary|std::ios::trunc);file<<json{{"version",1},{"date",WideToUtf8(m_day)},{"coverage_start",WideToUtf8(m_snapshot.coverage_start)},{"entries",entries}}.dump(2);file.flush();const bool ok=file.good();file.close();
-        return ok&&MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH);
-    }catch(...){return false;}
+    const auto save = PrepareHistorySave(path);
+    return save && save();
 }
 }

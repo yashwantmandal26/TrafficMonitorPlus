@@ -21,7 +21,7 @@ public:
 private:
     void QueryBatteryRate();
 
-    bool   m_has_battery = false;
+    bool   m_has_battery = true;
     bool   m_is_charging = false;
     int    m_percent = -1;
     double m_wattage = std::numeric_limits<double>::quiet_NaN();

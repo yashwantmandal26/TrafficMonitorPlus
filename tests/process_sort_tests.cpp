@@ -133,7 +133,9 @@ int main() {
             assert(GetCurrentThreadId()!=ui_thread);
             started.set_value();
             gate.wait();
-            return std::vector<ProcessInfo>{{42,L"worker",12.0,0,1234}};
+            ProcessInfo gpu_only{43, L"gpu worker"};
+            gpu_only.show_in_dashboard = false;
+            return std::vector<ProcessInfo>{{42,L"worker",12.0,0,1234}, gpu_only};
         });
         monitor.Poll();
         assert(began.wait_for(std::chrono::seconds(5))==std::future_status::ready);
@@ -142,11 +144,13 @@ int main() {
         release.set_value();
         const auto deadline=std::chrono::steady_clock::now()+std::chrono::seconds(1);
         while(monitor.GetProcesses().empty()&&std::chrono::steady_clock::now()<deadline){
-            monitor.Poll();Sleep(1);
+            monitor.Poll(false);Sleep(1);
         }
         assert(monitor.GetProcesses().size()==1);
         assert(monitor.GetProcesses()[0].pid==42);
         assert(monitor.GetTopCpuProcesses()[0].memory_bytes==1234);
+        assert(monitor.GetAllProcesses().size()==2);
+        assert(monitor.GetAllProcesses()[1].pid==43);
     }
     TestAuditCounterexample();
     TestStrictWeakOrderingProperties();

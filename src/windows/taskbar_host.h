@@ -32,6 +32,9 @@ public:
     void SetCustomHoverEnabled(bool enabled);
     void SetHideOnFullscreen(bool hide) { hide_on_fullscreen_ = hide; }
 
+    void SetMonitor(const std::wstring& device);
+    static std::vector<std::pair<std::wstring, std::wstring>> GetMonitorOptions();
+    HWND GetShellTaskbar() const { return hwnd_taskbar_; }
     HWND GetHwnd() const { return hwnd_; }
 
     void Show();
@@ -67,6 +70,8 @@ private:
 
     // Re-detect the taskbar windows and reposition.
     void RepositionInTaskbar();
+    HWND FindShellTaskbar() const;
+    std::wstring preferred_monitor_;
 
     HWND      hwnd_           = nullptr;
     // A nearly transparent input surface catches clicks between the glyphs.

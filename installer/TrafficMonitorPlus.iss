@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "2.0.5"
+  #define AppVersion "2.0.6"
 #endif
 #ifndef StageDir
   #error StageDir is required
@@ -34,19 +34,20 @@ RestartApplications=no
 SetupLogging=yes
 [Tasks]
 Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: sensorDriver; Description: "Install the optional PawnIO driver for advanced temperature readings"; Flags: unchecked
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Excludes: "prerequisites\*"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#StageDir}\prerequisites\vc_redist.x64.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; AfterInstall: InstallRuntime
-Source: "{#StageDir}\prerequisites\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; AfterInstall: InstallPawnIO
+Source: "{#StageDir}\prerequisites\PawnIO_setup.exe"; DestDir: "{tmp}"; Flags: deleteafterinstall; AfterInstall: InstallPawnIO; Tasks: sensorDriver
 [Icons]
 Name: "{group}\TrafficMonitorPlus"; Filename: "{app}\TrafficMonitorPlus.exe"; Parameters: "--show-settings"; WorkingDir: "{app}"
 Name: "{group}\Uninstall TrafficMonitorPlus"; Filename: "{uninstallexe}"
 Name: "{commondesktop}\TrafficMonitorPlus"; Filename: "{app}\TrafficMonitorPlus.exe"; Parameters: "--show-settings"; WorkingDir: "{app}"; Tasks: desktopicon
 [Run]
-Filename: "{app}\TrafficMonitorPlus.exe"; Description: "Launch TrafficMonitorPlus"; Flags: postinstall skipifsilent nowait runascurrentuser
+Filename: "{app}\TrafficMonitorPlus.exe"; Description: "Launch TrafficMonitorPlus"; Flags: postinstall skipifsilent nowait runasoriginaluser
 [UninstallRun]
-Filename: "{app}\TrafficMonitorPlus.exe"; Parameters: "--exit-running"; Flags: runhidden waituntilterminated skipifdoesntexist
-Filename: "{app}\TrafficMonitorPlus.exe"; Parameters: "--remove-startup"; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{app}\TrafficMonitorPlus.exe"; Parameters: "--exit-running"; RunOnceId: "ExitTrafficMonitorPlus"; Flags: runhidden waituntilterminated skipifdoesntexist
+Filename: "{app}\TrafficMonitorPlus.exe"; Parameters: "--remove-startup"; RunOnceId: "RemoveTrafficMonitorPlusStartup"; Flags: runhidden waituntilterminated skipifdoesntexist
 [Code]
 procedure InstallRuntime();
 var ResultCode: Integer;

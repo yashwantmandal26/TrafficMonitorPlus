@@ -47,7 +47,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR commandLine, int) {
         }
 
         CoInitialize(nullptr);
-        if (!tmp::AutoStart::Enable(tmp::AutoStart::GetCurrentExePath())) {
+        if (!tmp::AutoStart::Enable(tmp::AutoStart::GetCurrentExePath(), true)) {
             CoUninitialize();
             return 2;
         }

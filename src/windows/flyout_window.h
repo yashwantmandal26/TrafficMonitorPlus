@@ -4,6 +4,7 @@
 #include "pch.h"
 #include "types.h"
 #include "rendering/d2d_renderer.h"
+#include "rendering/window_palette.h"
 #include "rendering/theme.h"
 #include "rendering/sparkline.h"
 #include "telemetry/process_monitor.h"
@@ -38,6 +39,7 @@ public:
     FlyoutWindow();
     ~FlyoutWindow();
 
+    void SetDarkAppearance(bool dark);
     bool Init(HINSTANCE hInstance);
     void Show(POINT anchor, bool above_anchor = true);
     void FocusMetric(DisplayItem item);
@@ -123,7 +125,7 @@ private:
     int m_service_page = 0;
 
     std::unique_ptr<D2DRenderer> m_renderer;
-    Theme m_theme;
+    WindowPalette m_palette;
 
     // Sparklines for live 60s history
     Sparkline m_net_sparkline;

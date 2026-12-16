@@ -19,7 +19,7 @@ void BatteryMonitor::Init() {
 void BatteryMonitor::Poll() {
     SYSTEM_POWER_STATUS sps{};
     if (!GetSystemPowerStatus(&sps)) {
-        m_has_battery = false;
+        m_is_charging = false;
         m_percent = -1;
         m_wattage = std::numeric_limits<double>::quiet_NaN();
         return;
@@ -28,12 +28,14 @@ void BatteryMonitor::Poll() {
     // 128 = No system battery, 255 = Unknown status
     if (sps.BatteryFlag == 128) {
         m_has_battery = false;
+        m_is_charging = false;
+        m_last_rate_query = 0;
         m_percent = -1;
         m_wattage = std::numeric_limits<double>::quiet_NaN();
         return;
     }
 
-    m_has_battery = true;
+    if (sps.BatteryFlag != 255) m_has_battery = true;
     m_percent = sps.BatteryLifePercent<=100?static_cast<int>(sps.BatteryLifePercent):-1;
     const bool was_charging = m_is_charging;
     m_is_charging = sps.BatteryFlag!=255&&(sps.ACLineStatus == 1) && (sps.BatteryFlag & 8); // charging flag

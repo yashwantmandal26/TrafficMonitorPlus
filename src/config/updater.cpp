@@ -12,6 +12,25 @@ using json = nlohmann::json;
 
 namespace {
 
+std::optional<std::array<int, 3>> ParseVersion(std::wstring_view tag) {
+    if (!tag.empty() && (tag.front() == L'v' || tag.front() == L'V')) tag.remove_prefix(1);
+    std::array<int, 3> version{};
+    for (size_t i = 0; i < version.size(); ++i) {
+        if (tag.empty() || tag.front() < L'0' || tag.front() > L'9') return std::nullopt;
+        while (!tag.empty() && tag.front() >= L'0' && tag.front() <= L'9') {
+            const int digit = tag.front() - L'0';
+            if (version[i] > (INT_MAX - digit) / 10) return std::nullopt;
+            version[i] = version[i] * 10 + digit;
+            tag.remove_prefix(1);
+        }
+        if (tag.empty()) return i == 0 ? std::nullopt : std::optional{version};
+        if (tag.front() != L'.') return std::nullopt;
+        tag.remove_prefix(1);
+    }
+    return std::nullopt;
+}
+
+
 std::wstring ToLowerAscii(std::wstring text) {
     for (auto& c : text) {
         if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c + (L'a' - L'A'));
@@ -262,6 +281,8 @@ UpdateInfo Updater::ParseReleaseJson(const std::string& json_text, int local_maj
         if (j.is_discarded() || !j.contains("tag_name") || !j["tag_name"].is_string()) return result;
 
         result.latest_version = Utf8ToWide(j["tag_name"].get<std::string>());
+        if (!ParseVersion(result.latest_version)) return {};
+        result.check_succeeded = true;
         if (j.contains("html_url") && j["html_url"].is_string()) {
             result.download_url = Utf8ToWide(j["html_url"].get<std::string>());
         }
@@ -340,17 +361,23 @@ UpdateInfo Updater::CheckForUpdatesSync() {
     if (WinHttpSendRequest(hRequest, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
         WinHttpReceiveResponse(hRequest, nullptr)) {
 
-        std::string response_data;
-        DWORD bytes_available = 0;
-        while (WinHttpQueryDataAvailable(hRequest, &bytes_available) && bytes_available > 0) {
-            std::vector<char> buffer(bytes_available + 1);
-            DWORD bytes_read = 0;
-            if (WinHttpReadData(hRequest, buffer.data(), bytes_available, &bytes_read) && bytes_read > 0) {
-                response_data.append(buffer.data(), bytes_read);
+        DWORD status = 0;
+        DWORD size = sizeof(status);
+        if (WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+                                nullptr, &status, &size, nullptr) && status == 200) {
+            std::string response_data;
+            std::array<char, 8192> buffer{};
+            DWORD read = 0;
+            constexpr size_t max_response = 4 * 1024 * 1024;
+            while (WinHttpReadData(hRequest, buffer.data(), static_cast<DWORD>(buffer.size()), &read)) {
+                if (read == 0) {
+                    result = ParseReleaseJson(response_data, VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH);
+                    break;
+                }
+                if (response_data.size() + read > max_response) break;
+                response_data.append(buffer.data(), read);
             }
         }
-
-        result = ParseReleaseJson(response_data, VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH);
     }
 
     WinHttpCloseHandle(hRequest);
@@ -430,11 +457,6 @@ bool Updater::StageAndLaunchUpdate(const UpdateInfo& info, const fs::path& curre
            << L"Expand-Archive -LiteralPath $pkg -DestinationPath $extract -Force\r\n"
            << L"Get-ChildItem -LiteralPath $extract -Force | Where-Object { $_.Name -ne 'prerequisites' } | ForEach-Object {\r\n"
            << L"  Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force\r\n"
-           << L"}\r\n"
-           << L"$pawnSetup = Join-Path $extract 'prerequisites\\PawnIO_setup.exe'\r\n"
-           << L"$pawnSys = Join-Path $env:ProgramFiles 'PawnIO\\PawnIO.sys'\r\n"
-           << L"if ((Test-Path -LiteralPath $pawnSetup) -and !(Test-Path -LiteralPath $pawnSys)) {\r\n"
-           << L"  Start-Process -FilePath $pawnSetup -ArgumentList '-install -silent' -Wait | Out-Null\r\n"
            << L"}\r\n";
     }
 
@@ -476,18 +498,8 @@ bool Updater::StageAndLaunchUpdate(const UpdateInfo& info, const fs::path& curre
 }
 
 bool Updater::IsNewerVersion(const std::wstring& remote, int local_major, int local_minor, int local_patch) {
-    int r_major = 0, r_minor = 0, r_patch = 0;
-    const wchar_t* p = remote.c_str();
-    if (*p == L'v' || *p == L'V') p++;
-
-    if (swscanf_s(p, L"%d.%d.%d", &r_major, &r_minor, &r_patch) >= 1) {
-        if (r_major > local_major) return true;
-        if (r_major < local_major) return false;
-        if (r_minor > local_minor) return true;
-        if (r_minor < local_minor) return false;
-        return r_patch > local_patch;
-    }
-    return false;
+    const auto version = ParseVersion(remote);
+    return version && *version > std::array{local_major, local_minor, local_patch};
 }
 
 } // namespace tmp

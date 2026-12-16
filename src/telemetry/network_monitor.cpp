@@ -8,23 +8,20 @@
 namespace tmp {
 
 // ---------------------------------------------------------------------------
-// Helper: check if an adapter type is a real physical / wifi adapter
-// ---------------------------------------------------------------------------
-static bool IsPhysicalAdapter(const MIB_IF_ROW2& row) {
-    // Skip loopback
-    if (row.Type == IF_TYPE_SOFTWARE_LOOPBACK)
-        return false;
-    // Skip tunnel interfaces
-    if (row.Type == IF_TYPE_TUNNEL)
-        return false;
-    // Accept Ethernet and Wi-Fi (IEEE 802.11)
-    if (row.Type == IF_TYPE_ETHERNET_CSMACD ||
-        row.Type == IF_TYPE_IEEE80211)
-        return true;
-    // Also accept gigabit ethernet / 802.3
-    if (row.Type == 117 /* IF_TYPE_GIGABITETHERNET */)
-        return true;
-    return false;
+// Interfaces eligible for Auto's link-level counters.
+static bool IsLinkAdapter(const MIB_IF_ROW2& row) {
+    return row.Type == IF_TYPE_ETHERNET_CSMACD || row.Type == IF_TYPE_IEEE80211 ||
+           row.Type == IF_TYPE_GIGABITETHERNET || row.Type == IF_TYPE_WWANPP ||
+           row.Type == IF_TYPE_WWANPP2;
+}
+
+static bool IsActive(const MIB_IF_ROW2& row) {
+    return row.InterfaceIndex != 0 && row.OperStatus == IfOperStatusUp;
+}
+
+static std::wstring InterfaceId(const MIB_IF_ROW2& row) {
+    wchar_t id[39]{};
+    return StringFromGUID2(row.InterfaceGuid, id, _countof(id)) ? id : L"";
 }
 
 // ---------------------------------------------------------------------------
@@ -40,6 +37,7 @@ NetworkMonitor::NetworkMonitor(const std::wstring& adapter_filter)
 // SetAdapterFilter
 // ---------------------------------------------------------------------------
 void NetworkMonitor::SetAdapterFilter(const std::wstring& name) {
+    if (m_adapter_filter == name) return;
     m_adapter_filter = name;
     m_is_manual_selection = !name.empty();
     m_adapter_index = 0;
@@ -51,34 +49,6 @@ void NetworkMonitor::SetAdapterFilter(const std::wstring& name) {
 }
 
 // ---------------------------------------------------------------------------
-// MatchesFilter - match by description, alias, or GUID
-// ---------------------------------------------------------------------------
-bool NetworkMonitor::MatchesFilter(const MIB_IF_ROW2& row, const std::wstring& filter) const {
-    if (filter.empty()) return false;
-
-    auto to_lower = [](std::wstring s) {
-        for (auto& c : s) {
-            if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
-        }
-        return s;
-    };
-    const std::wstring filter_lower = to_lower(filter);
-
-    const std::wstring desc_lower = to_lower(row.Description);
-    if (desc_lower.find(filter_lower) != std::wstring::npos) return true;
-
-    const std::wstring alias_lower = to_lower(row.Alias);
-    if (alias_lower.find(filter_lower) != std::wstring::npos) return true;
-
-    wchar_t guid_buf[64]{};
-    if (StringFromGUID2(row.InterfaceGuid, guid_buf, static_cast<int>(std::size(guid_buf))) > 0) {
-        const std::wstring guid_lower = to_lower(guid_buf);
-        if (guid_lower.find(filter_lower) != std::wstring::npos) return true;
-    }
-
-    return false;
-}
-
 // ---------------------------------------------------------------------------
 // ResetBaseline - clean counter reset on connect or adapter change
 // ---------------------------------------------------------------------------
@@ -140,156 +110,87 @@ void NetworkMonitor::Init() {
         return;
     }
 
-    SelectAdapter(table);
-    if (m_adapter_index == 0 || !m_adapter_connected) {
-        m_download_bps = m_upload_bps = -1.0;
-        m_initialized = false;
-        FreeMibTable(table);
-        return;
-    }
-
-    // Capture initial byte counters
-    for (ULONG i = 0; i < table->NumEntries; ++i) {
-        const MIB_IF_ROW2& row = table->Table[i];
-        if (row.InterfaceIndex == m_adapter_index) {
-            ResetBaseline(row, std::chrono::steady_clock::now());
-            m_download_bps = -1.0;
-            m_upload_bps   = -1.0;
-            break;
-        }
-    }
-
+    PollWithTable(table, std::chrono::steady_clock::now());
     FreeMibTable(table);
     UpdateLocalIP();
-    m_initialized = true;
 }
 
-// ---------------------------------------------------------------------------
-// SelectAdapter - pick the best adapter from the table
-// ---------------------------------------------------------------------------
-void NetworkMonitor::SelectAdapter(PMIB_IF_TABLE2 table) {
-    m_adapter_index = 0;
-    m_adapter_luid = {};
-    m_adapter_name.clear();
-    m_adapter_connected = false;
-
-    if (!table || table->NumEntries == 0) return;
-
+const MIB_IF_ROW2* NetworkMonitor::SelectAdapter(const MIB_IF_TABLE2& table) const {
     if (m_is_manual_selection) {
-        for (ULONG i = 0; i < table->NumEntries; ++i) {
-            const MIB_IF_ROW2& row = table->Table[i];
-            if (row.OperStatus == IfOperStatusUp && MatchesFilter(row, m_adapter_filter)) {
-                m_adapter_index = row.InterfaceIndex;
-                m_adapter_luid  = row.InterfaceLuid;
-                m_adapter_name  = row.Description;
-                m_adapter_connected = true;
-                return;
+        GUID guid{};
+        const bool by_id = m_adapter_filter.front() == L'{' &&
+            SUCCEEDED(CLSIDFromString(m_adapter_filter.c_str(), &guid));
+        const MIB_IF_ROW2* description_match = nullptr;
+        const MIB_IF_ROW2* partial_match = nullptr;
+        bool ambiguous_description = false;
+        bool ambiguous_partial = false;
+        auto lower = [](std::wstring value) {
+            if (!value.empty()) CharLowerBuffW(value.data(), static_cast<DWORD>(value.size()));
+            return value;
+        };
+        const std::wstring legacy_filter = by_id ? L"" : lower(m_adapter_filter);
+        for (ULONG i = 0; i < table.NumEntries; ++i) {
+            const auto& row = table.Table[i];
+            if (by_id) {
+                if (IsEqualGUID(guid, row.InterfaceGuid)) return &row;
+                continue;
+            }
+            if (_wcsicmp(row.Alias, m_adapter_filter.c_str()) == 0) return &row;
+            if (_wcsicmp(row.Description, m_adapter_filter.c_str()) == 0) {
+                ambiguous_description |= description_match != nullptr;
+                description_match = &row;
+            }
+            if (lower(row.Description).find(legacy_filter) != std::wstring::npos ||
+                lower(row.Alias).find(legacy_filter) != std::wstring::npos) {
+                ambiguous_partial |= partial_match != nullptr;
+                partial_match = &row;
             }
         }
-        MarkDisconnected();
-        return;
+        if (description_match) return ambiguous_description ? nullptr : description_match;
+        return ambiguous_partial ? nullptr : partial_match;
     }
 
-    // Auto mode: prefer interface used for external IPv4 destination
-    SOCKADDR_INET destination{};
-    destination.Ipv4.sin_family = AF_INET;
-    InetPtonW(AF_INET, L"8.8.8.8", &destination.Ipv4.sin_addr);
-    MIB_IPFORWARD_ROW2 route{};
-    SOCKADDR_INET source{};
-    if (GetBestRoute2(nullptr, 0, nullptr, &destination, 0, &route, &source) == NO_ERROR) {
-        for (ULONG i = 0; i < table->NumEntries; ++i) {
-            const MIB_IF_ROW2& row = table->Table[i];
-            if (row.InterfaceIndex == route.InterfaceIndex && row.OperStatus == IfOperStatusUp && IsPhysicalAdapter(row)) {
-                m_adapter_index = row.InterfaceIndex;
-                m_adapter_luid = row.InterfaceLuid;
-                m_adapter_name = row.Description;
-                m_adapter_connected = true;
-                return;
-            }
+    // Use the active route when it leads to a supported link. Falling back to
+    // a link keeps tunnel traffic measured at the underlying adapter.
+    for (const auto& [family, address] : {std::pair{AF_INET, L"8.8.8.8"},
+                                         std::pair{AF_INET6, L"2001:4860:4860::8888"}}) {
+        SOCKADDR_INET destination{};
+        destination.si_family = static_cast<ADDRESS_FAMILY>(family);
+        void* target = family == AF_INET
+            ? static_cast<void*>(&destination.Ipv4.sin_addr)
+            : static_cast<void*>(&destination.Ipv6.sin6_addr);
+        if (InetPtonW(family, address, target) != 1) continue;
+        MIB_IPFORWARD_ROW2 route{};
+        SOCKADDR_INET source{};
+        if (GetBestRoute2(nullptr, 0, nullptr, &destination, 0, &route, &source) != NO_ERROR) continue;
+        for (ULONG i = 0; i < table.NumEntries; ++i) {
+            const auto& row = table.Table[i];
+            if (row.InterfaceIndex == route.InterfaceIndex && IsActive(row) && IsLinkAdapter(row)) return &row;
         }
     }
-
-    // Fallback: first available physical interface that is UP
-    for (ULONG i = 0; i < table->NumEntries; ++i) {
-        const MIB_IF_ROW2& row = table->Table[i];
-        if (row.OperStatus == IfOperStatusUp && IsPhysicalAdapter(row)) {
-            m_adapter_index = row.InterfaceIndex;
-            m_adapter_luid  = row.InterfaceLuid;
-            m_adapter_name  = row.Description;
-            m_adapter_connected = true;
-            return;
-        }
+    for (ULONG i = 0; i < table.NumEntries; ++i) {
+        const auto& row = table.Table[i];
+        if (IsActive(row) && IsLinkAdapter(row)) return &row;
     }
-
-    MarkDisconnected();
+    return nullptr;
 }
 
-// ---------------------------------------------------------------------------
-// PollWithTable - injectable test seam with simulated table and timestamp
-// ---------------------------------------------------------------------------
 void NetworkMonitor::PollWithTable(PMIB_IF_TABLE2 table, std::chrono::steady_clock::time_point now) {
-    if (!table || table->NumEntries == 0) {
+    const auto* row = table ? SelectAdapter(*table) : nullptr;
+    if (!row || !IsActive(*row)) {
         MarkDisconnected();
         return;
     }
-
-    if (m_is_manual_selection) {
-        // Manual mode: look strictly for preferred adapter by description, alias, or GUID
-        const MIB_IF_ROW2* matching_row = nullptr;
-        for (ULONG i = 0; i < table->NumEntries; ++i) {
-            const MIB_IF_ROW2& row = table->Table[i];
-            if (MatchesFilter(row, m_adapter_filter)) {
-                matching_row = &row;
-                break;
-            }
-        }
-
-        if (matching_row && matching_row->OperStatus == IfOperStatusUp) {
-            if (!m_adapter_connected || m_adapter_index != matching_row->InterfaceIndex || m_adapter_luid.Value!=matching_row->InterfaceLuid.Value) {
-                // First connect or reconnect after disconnect:
-                // Re-establish baseline without computing delta to prevent artificial traffic spikes
-                m_adapter_index = matching_row->InterfaceIndex;
-                m_adapter_luid  = matching_row->InterfaceLuid;
-                m_adapter_name  = matching_row->Description;
-                m_adapter_connected = true;
-                ResetBaseline(*matching_row, now);
-            } else {
-                ComputeRates(*matching_row, now);
-            }
-        } else {
-            // Preferred adapter is disconnected or down:
-            // Do NOT fall back to other adapters; keep manual choice and mark disconnected
-            MarkDisconnected();
-        }
+    if (!m_initialized || !m_adapter_connected || row->InterfaceIndex != m_adapter_index ||
+        row->InterfaceLuid.Value != m_adapter_luid.Value) {
+        ResetBaseline(*row, now);
     } else {
-        // Auto mode: select best active route or physical adapter
-        const NET_IFINDEX prev_index = m_adapter_index;
-        const NET_LUID prev_luid = m_adapter_luid;
-
-        SelectAdapter(table);
-
-        if (m_adapter_connected && m_adapter_index != 0) {
-            const MIB_IF_ROW2* current_row = nullptr;
-            for (ULONG i = 0; i < table->NumEntries; ++i) {
-                if (table->Table[i].InterfaceIndex == m_adapter_index) {
-                    current_row = &table->Table[i];
-                    break;
-                }
-            }
-
-            if (current_row && current_row->OperStatus == IfOperStatusUp) {
-                if (!m_initialized || prev_index != m_adapter_index || prev_luid.Value != m_adapter_luid.Value) {
-                    ResetBaseline(*current_row, now);
-                } else {
-                    ComputeRates(*current_row, now);
-                }
-            } else {
-                MarkDisconnected();
-            }
-        } else {
-            MarkDisconnected();
-        }
+        ComputeRates(*row, now);
     }
+    m_adapter_index = row->InterfaceIndex;
+    m_adapter_luid = row->InterfaceLuid;
+    m_adapter_name = row->Description[0] ? row->Description : row->Alias;
+    m_adapter_connected = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -300,6 +201,7 @@ void NetworkMonitor::Poll() {
     DWORD result = GetIfTable2(&table);
     if (result != NO_ERROR || !table) {
         MarkDisconnected();
+        UpdateLocalIP();
         return;
     }
 
@@ -323,37 +225,43 @@ void NetworkMonitor::UpdateLocalIP() {
 
     // Query unicast address table
     PMIB_UNICASTIPADDRESS_TABLE addr_table = nullptr;
-    DWORD result = GetUnicastIpAddressTable(AF_INET, &addr_table);
+    DWORD result = GetUnicastIpAddressTable(AF_UNSPEC, &addr_table);
     if (result != NO_ERROR || !addr_table)
         return;
 
     for (ULONG i = 0; i < addr_table->NumEntries; ++i) {
         const MIB_UNICASTIPADDRESS_ROW& addr = addr_table->Table[i];
-        if (addr.InterfaceLuid.Value == m_adapter_luid.Value &&
-            addr.Address.si_family == AF_INET) {
-            wchar_t buf[64] = {};
-            const SOCKADDR_IN* sa = reinterpret_cast<const SOCKADDR_IN*>(&addr.Address);
-            InetNtopW(AF_INET, &sa->sin_addr, buf, _countof(buf));
+        if (addr.InterfaceLuid.Value != m_adapter_luid.Value) continue;
+        wchar_t buf[64]{};
+        if (addr.Address.si_family == AF_INET &&
+            InetNtopW(AF_INET, &addr.Address.Ipv4.sin_addr, buf, _countof(buf))) {
             m_local_ip = buf;
             break;
+        }
+        if (m_local_ip.empty() && addr.Address.si_family == AF_INET6 &&
+            InetNtopW(AF_INET6, &addr.Address.Ipv6.sin6_addr, buf, _countof(buf))) {
+            m_local_ip = buf;
         }
     }
 
     FreeMibTable(addr_table);
 }
 
-std::vector<std::wstring> NetworkMonitor::GetAvailableAdapters() const {
-    std::vector<std::wstring> list;
+std::vector<NetworkAdapterOption> NetworkMonitor::GetAvailableAdapters() {
+    std::vector<NetworkAdapterOption> list;
     PMIB_IF_TABLE2 table = nullptr;
     if (GetIfTable2(&table) == NO_ERROR && table) {
         for (ULONG i = 0; i < table->NumEntries; ++i) {
-            const MIB_IF_ROW2& row = table->Table[i];
-            if (row.OperStatus == IfOperStatusUp && IsPhysicalAdapter(row)) {
-                list.push_back(row.Description);
-            }
+            const auto& row = table->Table[i];
+            if (!IsLinkAdapter(row) || IsEqualGUID(row.InterfaceGuid, GUID{})) continue;
+            list.push_back({InterfaceId(row), row.Alias[0] ? row.Alias : row.Description, IsActive(row)});
         }
         FreeMibTable(table);
     }
+    std::sort(list.begin(), list.end(), [](const auto& a, const auto& b) {
+        if (a.connected != b.connected) return a.connected;
+        return a.label < b.label;
+    });
     return list;
 }
 

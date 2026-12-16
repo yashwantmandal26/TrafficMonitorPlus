@@ -12,5 +12,6 @@ WinVersionInfo GetWindowsVersion();
 // Returns true if the system-wide dark theme is active.
 // Reads HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme
 bool IsSystemDarkTheme();
+bool IsTaskbarDarkTheme();
 
 } // namespace tmp

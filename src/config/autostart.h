@@ -5,15 +5,14 @@
 
 namespace tmp {
 
-// Per-user interactive logon task, running with highest available privileges.
-// Registration requires administrator access; no password is stored.
+// Standard per-user startup and optional administrator-approved sensor startup.
 class AutoStart {
 public:
     // Check whether the startup task is enabled.
     static bool IsEnabled();
 
-    // Register elevated logon startup pointing to exe_path.
-    static bool Enable(const std::wstring& exe_path);
+    // Preserve an existing matching elevated task or configure standard startup.
+    static bool Enable(const std::wstring& exe_path, bool elevated = false);
     // Start this executable through its already-approved elevated task.
     static bool RunElevated();
 

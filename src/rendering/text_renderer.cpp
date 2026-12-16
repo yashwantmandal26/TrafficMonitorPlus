@@ -240,10 +240,13 @@ std::vector<RenderItem> TextRenderer::PrepareItems(
     return result;
 }
 
-void TextRenderer::DrawItem(const RenderItem& item, float x, float y, float label_width, bool align_value_right) {
+void TextRenderer::DrawItem(const RenderItem& item, float x, float y, float label_width,
+                            bool align_value_right, D2D1_POINT_2F label_offset) {
     m_renderer->SetFont(m_family, item.font_size, m_bold);
     const float draw_x = x + item.offset_x;
-    if (!item.label.empty()) m_renderer->DrawText(item.label, draw_x, y, item.label_color);
+    if (!item.label.empty()) {
+        m_renderer->DrawText(item.label, draw_x + label_offset.x, y + label_offset.y, item.label_color);
+    }
     const float val_x = draw_x + label_width + (item.label.empty() ? 0.0f : item.label_gap);
     const float vfont = item.value_font_size > 0.0f ? item.value_font_size : item.font_size;
     float val_y = y;
@@ -351,6 +354,7 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
     const bool no_gpu=!has_item(DisplayItem::GpuUsage)&&!has_item(DisplayItem::GpuTemp);
     const bool inline_cpu_temp=two_rows&&no_gpu&&has_item(DisplayItem::CpuUsage)&&has_item(DisplayItem::CpuTemp);
     const bool pair_cpu_ram=two_rows&&no_gpu&&has_item(DisplayItem::CpuUsage)&&has_item(DisplayItem::RamUsage);
+    const bool has_cpu_usage = has_item(DisplayItem::CpuUsage);
     const RenderItem* cpu_temp_inline=nullptr;
     // Fixed row meaning: network first, then CPU/GPU usage, then CPU/GPU
     // temperature. CPU always occupies the upper device row.
@@ -428,7 +432,11 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
             width=max_extent;
             for(size_t row=0;row<draw_rows.size();++row){
                 const float ry=y+row*row_height;
-                DrawItem(draw_rows[row],current,ry,label,true);
+                const auto& item = draw_rows[row];
+                const bool traffic_arrow = keys[index] == 0 && item.label == GetDefaultLabel(item.item);
+                const auto label_offset = traffic_arrow ? D2D1::Point2F(2.0f, row == 0 ? 1.0f : -1.0f)
+                                                        : D2D1::Point2F();
+                DrawItem(item,current,ry,label,true,label_offset);
                 if(row==0&&draw_rows[row].item==DisplayItem::CpuUsage&&cpu_temp_inline){
                     m_hit_items.push_back({draw_rows[row].item,D2D1::RectF(current+draw_rows[row].offset_x,ry,current+temp_x_offset-inline_gap,ry+draw_rows[row].height+2)});
                     RenderItem inline_temp=*cpu_temp_inline;
@@ -467,7 +475,8 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
                 m_hit_items.push_back({item.item, D2D1::RectF(current + item.offset_x, y, current + width, y + item.height + 2)});
             }
         }else width=RenderHorizontalImpl(group,current,y,gap,false);
-        end=(std::max)(end,current+width);current+=(std::max)(1.0f,width+gap);
+        const float cpu_gap = keys[index] == 0 && has_cpu_usage && gap >= 0 ? 1.0f : 0.0f;
+        end=(std::max)(end,current+width);current+=(std::max)(1.0f,width+gap+cpu_gap);
     }
     return end-x;
 }

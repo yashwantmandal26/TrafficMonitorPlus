@@ -157,6 +157,8 @@ static json SettingsToJson(const Settings& s) {
     j["item_spacing"] = s.item_spacing;
     j["vertical_margin"] = s.vertical_margin;
     j["taskbar_offset_x"] = s.taskbar_offset_x;
+    j["taskbar_monitor"] = WideToUtf8(s.taskbar_monitor);
+    j["battery_saver"] = s.battery_saver;
     j["taskbar_offset_y"] = s.taskbar_offset_y;
     j["custom_label_colors"] = ColorMapToJson(s.custom_label_colors);
     j["custom_value_colors"] = ColorMapToJson(s.custom_value_colors);
@@ -246,6 +248,8 @@ static Settings SettingsFromJson(const json& j) {
     READ_INT(vertical_margin);
     READ_INT(taskbar_offset_x);
     READ_INT(taskbar_offset_y);
+    READ_WSTR(taskbar_monitor);
+    READ_BOOL(battery_saver);
 
     if (!j.contains("layout_version")) {
         // Older settings files include these defaults even when the user never edited them.
@@ -439,6 +443,16 @@ std::vector<std::pair<DisplayItem, DisplayItemConfig>> Settings::GetEnabledItems
     return result;
 }
 
+std::vector<std::pair<DisplayItem, DisplayItemConfig>> Settings::GetWidgetItems(const TelemetryData& data) const {
+    auto enabled = GetEnabledItemsSorted();
+    FilterMetricsForHardware(enabled, data.has_dedicated_gpu, data.has_battery);
+    if (enabled.empty()) {
+        const auto cpu = items.find(DisplayItem::CpuUsage);
+        enabled.emplace_back(DisplayItem::CpuUsage, cpu != items.end() ? cpu->second : DisplayItemConfig{});
+    }
+    return enabled;
+}
+
 bool Settings::operator==(const Settings& other) const {
     if (display_mode != other.display_mode) return false;
     if (layout != other.layout) return false;
@@ -456,6 +470,7 @@ bool Settings::operator==(const Settings& other) const {
     if (taskbar_offset_y != other.taskbar_offset_y) return false;
     if (background_color != other.background_color) return false;
     if (auto_start != other.auto_start) return false;
+    if (taskbar_monitor != other.taskbar_monitor || battery_saver != other.battery_saver) return false;
     if (poll_interval_ms != other.poll_interval_ms) return false;
     if (hide_on_fullscreen != other.hide_on_fullscreen) return false;
     if (speed_unit_bits != other.speed_unit_bits) return false;

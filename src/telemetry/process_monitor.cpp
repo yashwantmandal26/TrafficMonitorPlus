@@ -36,15 +36,19 @@ ProcessMonitor::~ProcessMonitor() {
     if (m_worker.valid()) m_worker.wait();
 }
 
-void ProcessMonitor::Poll() {
+void ProcessMonitor::Poll(bool request_sample) {
     // Called on the UI thread: publish only completed, immutable snapshots.
     if (m_worker.valid()) {
         if (m_worker.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         try {
-            m_processes = m_worker.get();
+            m_all_processes = m_worker.get();
+            m_processes.clear();
+            std::copy_if(m_all_processes.begin(), m_all_processes.end(), std::back_inserter(m_processes),
+                [](const ProcessInfo& process) { return process.show_in_dashboard; });
             m_top_cpu.assign(m_processes.begin(), m_processes.begin() + (std::min)(size_t{6}, m_processes.size()));
         } catch (...) { /* Keep the last successful snapshot. */ }
     }
+    if (!request_sample) return;
     auto now = std::chrono::steady_clock::now();
     auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(now - m_last_poll).count();
     if (elapsed_ms < 1500) {
@@ -80,73 +84,48 @@ std::vector<ProcessInfo> ProcessMonitor::SampleProcesses() {
 
             active_pids.insert(pe.th32ProcessID);
 
-            HANDLE hProcess = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
-            if (!hProcess) {
-                continue;
-            }
-
-            FILETIME ftCreate{}, ftExit{}, ftKernel{}, ftUser{};
-            if (GetProcessTimes(hProcess, &ftCreate, &ftExit, &ftKernel, &ftUser)) {
-                const auto sampled_at=std::chrono::steady_clock::now();
-                auto it = m_history.find(pe.th32ProcessID);
-                if (it != m_history.end() && CompareFileTime(&it->second.created, &ftCreate) == 0) {
-                    uint64_t prev_time = FileTimeToUInt64(it->second.last_kernel) + FileTimeToUInt64(it->second.last_user);
-                    uint64_t cur_time  = FileTimeToUInt64(ftKernel) + FileTimeToUInt64(ftUser);
-                    const double dt_ms = std::chrono::duration<double,std::milli>(sampled_at - it->second.last_time).count();
-
-                    if (dt_ms > 0 && cur_time >= prev_time) {
-                        uint64_t delta_100ns = cur_time - prev_time;
-                        // 1 ms = 10,000 * 100ns
-                        double cpu_pct = (static_cast<double>(delta_100ns) / (static_cast<double>(dt_ms) * 10000.0 * static_cast<double>(m_num_processors))) * 100.0;
-                        ProcessInfo pi{};
-                        pi.pid = pe.th32ProcessID;
-                        pi.name = pe.szExeFile;
-                        pi.cpu_percent = (std::min)(100.0, (std::max)(0.0, cpu_pct));
-                        PROCESS_MEMORY_COUNTERS_EX pmc{};
-                        if (K32GetProcessMemoryInfo(hProcess, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
-                            pi.memory_bytes = pmc.WorkingSetSize;
-                        }
-                        if (pi.cpu_percent > 0.1 || pi.memory_bytes > 15 * 1024 * 1024) {
-                            wchar_t exe_path[1024]{};
-                            DWORD exe_len = _countof(exe_path);
-                            const std::wstring_view path_view = QueryFullProcessImageNameW(hProcess, 0, exe_path, &exe_len)
-                                ? std::wstring_view(exe_path, exe_len) : std::wstring_view{};
-                            pi.is_system = IsSystemCriticalProcess(pi.name, path_view, false);
-                            current_list.push_back(std::move(pi));
+            ProcessInfo process{};
+            process.pid = pe.th32ProcessID;
+            process.name = pe.szExeFile;
+            process.show_in_dashboard = false;
+            HANDLE handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process.pid);
+            if (handle) {
+                FILETIME created{}, exited{}, kernel{}, user{};
+                bool has_cpu_sample = false;
+                if (GetProcessTimes(handle, &created, &exited, &kernel, &user)) {
+                    const auto now = std::chrono::steady_clock::now();
+                    const auto previous = m_history.find(process.pid);
+                    if (previous != m_history.end() && CompareFileTime(&previous->second.created, &created) == 0) {
+                        const auto old_time = FileTimeToUInt64(previous->second.last_kernel) +
+                                              FileTimeToUInt64(previous->second.last_user);
+                        const auto new_time = FileTimeToUInt64(kernel) + FileTimeToUInt64(user);
+                        const double elapsed_ms = std::chrono::duration<double, std::milli>(now - previous->second.last_time).count();
+                        if (elapsed_ms > 0 && new_time >= old_time) {
+                            process.cpu_percent = std::clamp(
+                                static_cast<double>(new_time - old_time) / (elapsed_ms * 100.0 * m_num_processors),
+                                0.0, 100.0);
+                            has_cpu_sample = true;
                         }
                     }
-
-                    it->second.last_kernel = ftKernel;
-                    it->second.last_user   = ftUser;
-                    it->second.last_time   = sampled_at;
-                } else {
-                    ProcessCpuHistory pch{};
-                    pch.created = ftCreate;
-                    pch.last_kernel = ftKernel;
-                    pch.last_user   = ftUser;
-                    pch.last_time   = sampled_at;
-                    m_history[pe.th32ProcessID] = pch;
-
-                    ProcessInfo pi{};
-                    pi.pid = pe.th32ProcessID;
-                    pi.name = pe.szExeFile;
-                    pi.cpu_percent = 0.0;
-                    PROCESS_MEMORY_COUNTERS_EX pmc{};
-                    if (K32GetProcessMemoryInfo(hProcess, reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
-                        pi.memory_bytes = pmc.WorkingSetSize;
-                    }
-                    if (pi.memory_bytes > 20 * 1024 * 1024) {
-                        wchar_t exe_path[1024]{};
-                        DWORD exe_len = _countof(exe_path);
-                        const std::wstring_view path_view = QueryFullProcessImageNameW(hProcess, 0, exe_path, &exe_len)
-                            ? std::wstring_view(exe_path, exe_len) : std::wstring_view{};
-                        pi.is_system = IsSystemCriticalProcess(pi.name, path_view, false);
-                        current_list.push_back(std::move(pi));
-                    }
+                    m_history[process.pid] = {created, kernel, user, now};
                 }
-            }
 
-            CloseHandle(hProcess);
+                PROCESS_MEMORY_COUNTERS counters{};
+                if (K32GetProcessMemoryInfo(handle, &counters, sizeof(counters))) {
+                    process.memory_bytes = counters.WorkingSetSize;
+                }
+                process.show_in_dashboard = process.cpu_percent > 0.1 ||
+                    process.memory_bytes > (has_cpu_sample ? 15u : 20u) * 1024u * 1024u;
+                if (process.show_in_dashboard) {
+                    wchar_t exe_path[1024]{};
+                    DWORD exe_len = _countof(exe_path);
+                    const std::wstring_view path_view = QueryFullProcessImageNameW(handle, 0, exe_path, &exe_len)
+                        ? std::wstring_view(exe_path, exe_len) : std::wstring_view{};
+                    process.is_system = IsSystemCriticalProcess(process.name, path_view, false);
+                }
+                CloseHandle(handle);
+            }
+            current_list.push_back(std::move(process));
         } while (Process32NextW(hSnapshot, &pe));
     }
 

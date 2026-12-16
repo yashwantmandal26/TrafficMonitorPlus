@@ -1,6 +1,17 @@
 #include "windows/settings_window.h"
 #include <iostream>
 
+namespace tmp {
+struct SettingsWindowTestAccess {
+    static D2D1_COLOR_F Background(const SettingsWindow& window) {
+        return window.m_palette.Background();
+    }
+    static D2D1_COLOR_F WidgetLabel(const SettingsWindow& window) {
+        return window.m_theme.GetLabelColor();
+    }
+};
+}
+
 int main(){
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
@@ -13,6 +24,18 @@ int main(){
         window.live_settings=[&](){return settings;};
         window.on_settings_changed=[&](const tmp::Settings& value){++saves;if(accept)settings=value;return accept;};
         window.Show(settings);UpdateWindow(window.GetHwnd());
+        const auto dark_window = tmp::SettingsWindowTestAccess::Background(window);
+        const auto dark_widget = tmp::SettingsWindowTestAccess::WidgetLabel(window);
+        window.SetDarkAppearance(false, true);
+        const auto light_window = tmp::SettingsWindowTestAccess::Background(window);
+        const auto widget_in_light_window = tmp::SettingsWindowTestAccess::WidgetLabel(window);
+        window.SetDarkAppearance(true, true);
+        if (dark_window.r >= 0.3f || light_window.r <= 0.8f ||
+            tmp::Theme::D2DToColorRef(dark_widget) != tmp::Theme::D2DToColorRef(widget_in_light_window) ||
+            tmp::SettingsWindowTestAccess::Background(window).r != dark_window.r) {
+            std::cerr << "App theme should change Settings colors while preserving the taskbar preview palette\n";
+            ++failures;
+        }
         auto click=[&](int x,int y){
             RECT rect{};GetClientRect(window.GetHwnd(),&rect);
             const float scale=(std::min)(rect.right/820.0f,rect.bottom/600.0f);

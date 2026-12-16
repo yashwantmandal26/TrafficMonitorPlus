@@ -33,6 +33,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR args,int){
     {
         tmp::FlyoutWindow window;preview=&window;
         if(!window.Init(instance))return 1;
+        window.SetDarkAppearance(std::wstring_view(args).find(L"--light") == std::wstring_view::npos);
         // Give the development preview its own discoverable application window.
         SetWindowLongPtrW(window.GetHwnd(),GWL_EXSTYLE,WS_EX_APPWINDOW|WS_EX_TOPMOST);
         window.SetPinned(true);

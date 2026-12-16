@@ -7,6 +7,7 @@
 namespace tmp {
 
 struct UpdateInfo {
+    bool         check_succeeded = false;
     bool         update_available = false;
     std::wstring latest_version;
     std::wstring release_notes;

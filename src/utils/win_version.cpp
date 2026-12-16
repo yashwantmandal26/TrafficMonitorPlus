@@ -33,13 +33,13 @@ WinVersionInfo GetWindowsVersion() {
     return info;
 }
 
-bool IsSystemDarkTheme() {
+static bool ReadsDarkTheme(const wchar_t* setting) {
     DWORD value = 1; // default to light theme
     DWORD size = sizeof(value);
     LSTATUS status = ::RegGetValueW(
         HKEY_CURRENT_USER,
         L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        L"AppsUseLightTheme",
+        setting,
         RRF_RT_REG_DWORD,
         nullptr,
         &value,
@@ -52,5 +52,9 @@ bool IsSystemDarkTheme() {
     // 0 = dark theme, 1 = light theme
     return (value == 0);
 }
+
+bool IsSystemDarkTheme() { return ReadsDarkTheme(L"AppsUseLightTheme"); }
+
+bool IsTaskbarDarkTheme() { return ReadsDarkTheme(L"SystemUsesLightTheme"); }
 
 } // namespace tmp

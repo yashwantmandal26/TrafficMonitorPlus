@@ -5,8 +5,8 @@ int main(){
     for(UINT i=0;i<tmp::DISPLAY_ITEM_COUNT;++i)items[static_cast<tmp::DisplayItem>(i)]={i%2==0,static_cast<int>(i),L""};
     auto menu=tmp::TrayIcon::CreateContextMenu(items);
     if(!menu)return 1;
-    bool valid=GetMenuItemCount(menu)==11 && GetMenuItemID(menu,0)==tmp::IDM_SETTINGS &&
-        GetMenuItemID(menu,10)==tmp::IDM_EXIT &&
+    bool valid=GetMenuItemCount(menu)==12 && GetMenuItemID(menu,0)==tmp::IDM_SETTINGS &&
+        GetMenuItemID(menu,9)==tmp::IDM_RESET_WIDGET && GetMenuItemID(menu,11)==tmp::IDM_EXIT &&
         GetMenuState(menu,tmp::IDM_DATA_USAGE,MF_BYCOMMAND)==static_cast<UINT>(-1) &&
         GetMenuState(menu,tmp::IDM_DISPLAY_ITEM_BASE+static_cast<UINT>(tmp::DisplayItem::BatteryWattage),MF_BYCOMMAND)==static_cast<UINT>(-1) &&
         GetMenuState(menu,tmp::IDM_SHOW_TASKBAR,MF_BYCOMMAND)==static_cast<UINT>(-1) &&
@@ -59,7 +59,7 @@ int main(){
 
     // Test Up arrow navigation wraps to Exit.
     SendMessageW(menu_hwnd, WM_KEYDOWN, VK_UP, 0);
-    if (tray.GetSelectedRow() != 10) { std::cerr << "VK_UP wrap failed\n"; return 1; }
+    if (tray.GetSelectedRow() != 11) { std::cerr << "VK_UP wrap failed\n"; return 1; }
 
     // Test VK_HOME
     SendMessageW(menu_hwnd, WM_KEYDOWN, VK_HOME, 0);
@@ -83,6 +83,15 @@ int main(){
     if (received_commands.back() != tmp::IDM_SETTINGS) { std::cerr << "Settings activation failed\n"; return 1; }
     if (IsWindowVisible(menu_hwnd)) { std::cerr << "Menu should close on Settings activation\n"; return 1; }
 
+    tray.ShowContextMenu(spy_hwnd, items);
+    SendMessageW(menu_hwnd, WM_KEYDOWN, VK_END, 0);
+    SendMessageW(menu_hwnd, WM_KEYDOWN, VK_UP, 0);
+    SendMessageW(menu_hwnd, WM_KEYDOWN, VK_RETURN, 0);
+    if (received_commands.back() != tmp::IDM_RESET_WIDGET) {
+        std::cerr << "Keyboard widget reset did not dispatch its command\n";
+        return 1;
+    }
+
     // Reopen menu and test Last-metric protection with keyboard
     std::map<tmp::DisplayItem, tmp::DisplayItemConfig> single_item;
     for (UINT i = 0; i < tmp::DISPLAY_ITEM_COUNT; ++i) {
@@ -101,7 +110,7 @@ int main(){
     bool exit_confirmed = false;
     tray.confirm_exit = [&]() { exit_confirmed = true; return true; };
     SendMessageW(menu_hwnd, WM_KEYDOWN, VK_END, 0); // row 10 (Exit)
-    if (tray.GetSelectedRow() != 10) { std::cerr << "VK_END failed\n"; return 1; }
+    if (tray.GetSelectedRow() != 11) { std::cerr << "VK_END failed\n"; return 1; }
     SendMessageW(menu_hwnd, WM_KEYDOWN, VK_RETURN, 0);
     if (!exit_confirmed || received_commands.empty() || received_commands.back() != tmp::IDM_EXIT) {
         std::cerr << "Exit confirmation/command failed\n";

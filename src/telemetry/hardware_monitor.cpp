@@ -179,6 +179,7 @@ void HardwareMonitor::Publish() {
             m_published_at, m_gpu_temp, m_gpu_temperature_source, m_gpu_temperature_id);
         m_published_status=BuildStatus(); m_ready=true;
         m_published_process_gpu = m_process_gpu;
+        m_published_active_adapter_process_gpu = m_active_adapter_process_gpu;
     }
     m_ready_cv.notify_all();
 }
@@ -266,6 +267,7 @@ bool HardwareMonitor::InitPdhGpu() {
 }
 
 void HardwareMonitor::PollPdhGpu() {
+    m_active_adapter_process_gpu.clear();
     if (!m_gpu_query) {
         const auto now = GetTickCount64();
         if (now - m_gpu_retry < 10000) return;
@@ -292,9 +294,10 @@ void HardwareMonitor::PollPdhGpu() {
             items[i].FmtValue.CStatus == PDH_CSTATUS_NEW_DATA))
             samples.emplace_back(items[i].szName, items[i].FmtValue.doubleValue);
     }
-    m_process_gpu = AggregateProcessGpuUsage(samples, m_gpu_vendors);
     std::wstring selected_engine;
     const auto usage = AggregateGpuEngines(samples, m_gpu_vendors, &selected_engine, m_active_gpu_engine);
+    m_process_gpu = AggregateProcessGpuUsage(samples, m_gpu_vendors,
+        GpuAdapterKey(selected_engine), &m_active_adapter_process_gpu);
     if (usage >= 0) {
         m_gpu_usage = usage;
         m_gpu_source = L"Windows GPU Engine counters (busiest physical engine)";
@@ -479,6 +482,7 @@ void HardwareMonitor::ReadSensors() {
         m_gpu_source = L"Hidden (no dedicated GPU)";
         m_gpu_temperature_source = L"Hidden (no dedicated GPU)";
         m_process_gpu.clear();
+        m_active_adapter_process_gpu.clear();
         return;
     }
     if(!CanUseUnidentifiedGpuSensor(m_hardware_gpu_count)){m_gpu_temp=m_gpu_usage=-1;m_gpu_temperature_source=L"Unavailable (adapter identity ambiguous)";}

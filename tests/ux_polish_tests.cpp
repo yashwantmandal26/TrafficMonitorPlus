@@ -75,7 +75,11 @@ int main() {
         check(parsed_new.zip_name == L"TrafficMonitorPlus-2.0.4-windows-x64.zip", "ParseReleaseJson extracts trusted ZIP asset");
         check(!parsed_new.checksums_url.empty(), "ParseReleaseJson extracts SHA256SUMS.txt URL");
         const auto parsed_same = tmp::Updater::ParseReleaseJson(release_json, 2, 0, 4);
-        check(!parsed_same.update_available, "ParseReleaseJson does not trigger popup when already on latest version");
+        check(parsed_same.check_succeeded && !parsed_same.update_available, "ParseReleaseJson does not trigger popup when already on latest version");
+        check(!tmp::Updater::ParseReleaseJson("", 2, 0, 5).check_succeeded &&
+              !tmp::Updater::ParseReleaseJson(R"({"tag_name":"v999-invalid"})", 2, 0, 5).check_succeeded &&
+              !tmp::Updater::ParseReleaseJson(R"({"message":"rate limited"})", 2, 0, 5).check_succeeded,
+              "missing and malformed releases are update-check failures");
         check(!tmp::Updater::IsTrustedDownloadUrl(L"http://github.com/a/b") &&
               !tmp::Updater::IsTrustedDownloadUrl(L"https://evil.example.com/a.exe") &&
               tmp::Updater::IsTrustedDownloadUrl(L"https://objects.githubusercontent.com/github-production-release-asset-123/Setup.exe"),
@@ -336,6 +340,17 @@ int main() {
             DispatchMessageW(&msg);
         }
         check(card.IsVisible(), "UsageHoverCard visible after ShowAt");
+        for (auto metric : {tmp::DisplayItem::CpuUsage, tmp::DisplayItem::GpuUsage, tmp::DisplayItem::RamUsage}) {
+            const auto value = metric == tmp::DisplayItem::RamUsage ? L"125.0 MB" : L"12.5%";
+            card.UpdateProcesses({{L"worker.exe", 42, value},
+                {L"a-process-with-a-deliberately-long-executable-name.exe", 43, value}});
+            card.ShowAt(POINT{600, 900}, true, metric);
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            check(card.IsVisible(), "Process usage hover card renders while visible");
+        }
         card.Hide();
         check(!card.IsVisible(), "UsageHoverCard hides cleanly");
     }

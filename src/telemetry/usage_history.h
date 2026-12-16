@@ -15,6 +15,7 @@ public:
     void Observe(const std::string& date, uint64_t download, uint64_t upload);
     UsageTotal Day(const std::string& date) const;
     UsageTotal Month(const std::string& month) const;
+    void SetSaveStatus(std::wstring status) { if (m_writable) m_status = std::move(status); }
     const std::wstring& Status() const { return m_status; }
     static std::string LocalDate();
 private:

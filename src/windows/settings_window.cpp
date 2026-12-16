@@ -14,24 +14,75 @@ D2D1_COLOR_F RGBF(unsigned rgb,float alpha=1){return D2D1::ColorF(rgb,alpha);}
 bool Hit(D2D1_RECT_F r,float x,float y){return x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom;}
 }
 SettingsWindow::SettingsWindow(){m_theme.Init(true);}
-SettingsWindow::~SettingsWindow(){if(m_hwnd)DestroyWindow(m_hwnd);if(m_edit_font)DeleteObject(m_edit_font);if(m_edit_brush)DeleteObject(m_edit_brush);}
-float SettingsWindow::Scale()const{RECT r{};GetClientRect(m_hwnd,&r);return (std::max)(0.5f,(std::min)(r.right/W,r.bottom/H));}
+void SettingsWindow::SetDarkAppearance(bool dark, bool taskbar_dark) {
+    const bool taskbar_changed = m_theme.IsDark() != taskbar_dark;
+    m_theme.SetDarkMode(taskbar_dark);
+    if (m_palette.IsDark() != dark) {
+        m_palette.SetDark(dark);
+        if (m_hwnd) {
+            const BOOL use_dark = dark;
+            DwmSetWindowAttribute(m_hwnd, 20, &use_dark, sizeof(use_dark));
+            for (const HWND slider : m_layout_sliders)
+                if (slider) SetWindowTheme(slider, dark ? L"DarkMode_Explorer" : nullptr, nullptr);
+        }
+    } else if (!taskbar_changed) {
+        return;
+    }
+    if (IsVisible()) RedrawWindow(m_hwnd, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+}
+SettingsWindow::~SettingsWindow(){if(m_hwnd)DestroyWindow(m_hwnd);if(m_edit_font)DeleteObject(m_edit_font);}
+float SettingsWindow::Scale() const {
+    RECT client{};
+    GetClientRect(m_hwnd, &client);
+    const float viewport_scale = (std::max)(0.75f * GetDpiForWindow(m_hwnd) / 96.0f, client.bottom / H);
+    return (std::max)(0.01f, (std::min)(client.right / W, viewport_scale));
+}
+
+void SettingsWindow::FitToMonitor(RECT proposed, UINT dpi) {
+    MONITORINFO info{sizeof(info)};
+    if (!GetMonitorInfoW(MonitorFromRect(&proposed, MONITOR_DEFAULTTONEAREST), &info)) return;
+    const auto& work = info.rcWork;
+    RECT frame{0, 0, static_cast<LONG>(W), static_cast<LONG>(H)};
+    frame.right = MulDiv(frame.right, dpi, 96);
+    frame.bottom = MulDiv(frame.bottom, dpi, 96);
+    AdjustWindowRectExForDpi(&frame, WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_VSCROLL,
+                            FALSE, WS_EX_APPWINDOW, dpi);
+    const int width = (std::min)(frame.right - frame.left, work.right - work.left);
+    const int height = (std::min)(frame.bottom - frame.top, work.bottom - work.top);
+    SetWindowPos(m_hwnd, nullptr, std::clamp(proposed.left, work.left, work.right - width),
+                 std::clamp(proposed.top, work.top, work.bottom - height),
+                 width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+void SettingsWindow::UpdateViewport(int offset) {
+    RECT client{};
+    GetClientRect(m_hwnd, &client);
+    const int content = static_cast<int>(std::ceil(H * Scale()));
+    const int page = client.bottom;
+    m_viewport_y = std::clamp(offset, 0, (std::max)(0, content - page));
+    SCROLLINFO scroll{sizeof(scroll), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL,
+                       0, content - 1, static_cast<UINT>(page), m_viewport_y};
+    SetScrollInfo(m_hwnd, SB_VERT, &scroll, TRUE);
+    PositionLabel();
+    InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
 bool SettingsWindow::Init(HINSTANCE instance){
     if(m_hwnd)return true;m_instance=instance;
     WNDCLASSEXW c{sizeof(c)};c.lpfnWndProc=WndProc;c.hInstance=instance;c.hCursor=LoadCursorW(nullptr,IDC_ARROW);c.lpszClassName=kClass;
     if(!RegisterClassExW(&c)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;
     RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
-    const float scale=(std::min)(GetDpiForSystem()/96.0f,(work.bottom-work.top-52)/H);
-    int width=static_cast<int>(W*scale),height=static_cast<int>(H*scale+38);
-    m_hwnd=CreateWindowExW(WS_EX_APPWINDOW,kClass,L"Yash Monitor - Settings",WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN,
+    const float scale=(std::min)(GetDpiForSystem()/96.0f,(work.right-work.left-20)/W);
+    int width=static_cast<int>(W*scale),height=(std::min)(static_cast<int>(H*scale+38), static_cast<int>(work.bottom-work.top));
+    m_hwnd=CreateWindowExW(WS_EX_APPWINDOW,kClass,L"Yash Monitor - Settings",WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN|WS_VSCROLL,
         work.left+(work.right-work.left-width)/2,work.top+(work.bottom-work.top-height)/2,width,height,nullptr,nullptr,instance,this);
     if(!m_hwnd)return false;
     BOOL dark=TRUE;DwmSetWindowAttribute(m_hwnd,20,&dark,sizeof(dark));DWORD corners=2;DwmSetWindowAttribute(m_hwnd,33,&corners,sizeof(corners));
     auto icon=LoadIconW(instance,MAKEINTRESOURCEW(101));SendMessageW(m_hwnd,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(icon));
     m_renderer=std::make_unique<D2DRenderer>();if(!m_renderer->Init(m_hwnd))return false;
     m_preview=std::make_unique<TextRenderer>(m_renderer.get(),&m_theme);
-    m_edit_brush=CreateSolidBrush(RGB(10,16,27));
     m_label_edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,0,0,0,0,m_hwnd,reinterpret_cast<HMENU>(1001),instance,nullptr);
+    SendMessageW(m_label_edit, EM_SETCUEBANNER, TRUE, reinterpret_cast<LPARAM>(L"Custom metric label"));
     SendMessageW(m_label_edit,EM_SETLIMITTEXT,40,0);
     SetWindowSubclass(m_label_edit,LabelProc,1,reinterpret_cast<DWORD_PTR>(this));
     INITCOMMONCONTROLSEX bars{sizeof(bars),ICC_BAR_CLASSES};InitCommonControlsEx(&bars);
@@ -39,6 +90,7 @@ bool SettingsWindow::Init(HINSTANCE instance){
         m_layout_sliders[i]=CreateWindowExW(0,TRACKBAR_CLASSW,L"",WS_CHILD|WS_TABSTOP|TBS_HORZ|TBS_NOTICKS|TBS_TOOLTIPS,
             0,0,0,0,m_hwnd,reinterpret_cast<HMENU>(static_cast<INT_PTR>(1100+i)),instance,nullptr);
         if(!m_layout_sliders[i])return false;
+        SetWindowSubclass(m_layout_sliders[i], LabelProc, 1, reinterpret_cast<DWORD_PTR>(this));
         const int mins[]={-500,-100,-100},maxs[]={500,100,60};
         SendMessageW(m_layout_sliders[i],TBM_SETRANGE,TRUE,MAKELPARAM(mins[i],maxs[i]));
         SendMessageW(m_layout_sliders[i],TBM_SETPAGESIZE,0,i==0?10:i==1?5:2);
@@ -46,7 +98,10 @@ bool SettingsWindow::Init(HINSTANCE instance){
         const wchar_t* names[]={L"Taskbar left / right",L"Taskbar up / down",L"Metric gap / overlap"};
         SetWindowTextW(m_layout_sliders[i],names[i]);
     }
-    PositionLabel();return true;
+    RECT proposed{};
+    GetWindowRect(m_hwnd, &proposed);
+    FitToMonitor(proposed, GetDpiForWindow(m_hwnd));
+    return true;
 }
 void SettingsWindow::Show(const Settings& settings){
     if(!m_hwnd&&!Init(m_instance))return;
@@ -61,6 +116,9 @@ void SettingsWindow::Show(const Settings& settings){
     m_status.clear();
     RefreshOrder();
     m_startup_ready=startup_status&&startup_status();SelectMetric(m_metric);
+    RECT proposed{};
+    GetWindowRect(m_hwnd, &proposed);
+    FitToMonitor(proposed, GetDpiForWindow(m_hwnd));
     ShowWindow(m_hwnd,SW_SHOW);SetForegroundWindow(m_hwnd);PositionLabel();InvalidateRect(m_hwnd,nullptr,FALSE);
     if(HasUnsavedChanges()&&on_layout_preview)on_layout_preview(m_draft);
 }
@@ -80,7 +138,7 @@ bool SettingsWindow::IsVisible()const{return m_hwnd&&IsWindowVisible(m_hwnd);}
 void SettingsWindow::Page(int page){if(m_page!=page){m_usage_scroll=0;m_selected_bucket_idx=-1;}m_page=page;m_focus=m_hover=-1;m_bucket_zone_start=-1;m_bucket_zone_count=0;PositionLabel();}
 void SettingsWindow::PositionLabel(){
     if(!m_label_edit)return;float scale=Scale();
-    SetWindowPos(m_label_edit,nullptr,static_cast<int>(461*scale),static_cast<int>(350*scale),static_cast<int>(304*scale),static_cast<int>(24*scale),SWP_NOZORDER|SWP_NOACTIVATE);
+    SetWindowPos(m_label_edit,nullptr,static_cast<int>(461*scale),static_cast<int>(350*scale)-m_viewport_y,static_cast<int>(304*scale),static_cast<int>(24*scale),SWP_NOZORDER|SWP_NOACTIVATE);
     HFONT font=CreateFontW(-static_cast<int>(13*scale),0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,0,0,CLEARTYPE_QUALITY,0,L"Segoe UI");
     SendMessageW(m_label_edit,WM_SETFONT,reinterpret_cast<WPARAM>(font),TRUE);if(m_edit_font)DeleteObject(m_edit_font);m_edit_font=font;
     ShowWindow(m_label_edit,m_page==3&&m_metric_tab==0?SW_SHOW:SW_HIDE);
@@ -90,7 +148,7 @@ void SettingsWindow::PositionSliders(){
     const float scale=Scale();
     const int values[]={m_draft.taskbar_offset_x,m_draft.taskbar_offset_y,m_draft.item_spacing};
     for(int i=0;i<3;++i){if(!m_layout_sliders[i])continue;
-        SetWindowPos(m_layout_sliders[i],nullptr,static_cast<int>(234*scale),static_cast<int>((225+i*88)*scale),
+        SetWindowPos(m_layout_sliders[i],nullptr,static_cast<int>(234*scale),static_cast<int>((225+i*88)*scale)-m_viewport_y,
             static_cast<int>(534*scale),static_cast<int>(30*scale),SWP_NOZORDER|SWP_NOACTIVATE);
         SendMessageW(m_layout_sliders[i],TBM_SETPOS,TRUE,values[i]);
         ShowWindow(m_layout_sliders[i],m_page==2&&m_layout_tab==1?SW_SHOW:SW_HIDE);
@@ -103,14 +161,57 @@ void SettingsWindow::Save(){
     auto merged=m_reset?m_draft:Settings::MergeDraft(live_settings?live_settings():m_original,m_original,m_draft);
     merged.custom_label_colors.clear();
     if(on_settings_changed&&!on_settings_changed(merged))return;
+    m_startup_ready = startup_status && startup_status();
     m_original=m_draft=merged;m_reset=false;m_status=L"Saved. Changes are active.";
     if(on_preview_finished)on_preview_finished();
     PositionSliders();InvalidateRect(m_hwnd,nullptr,FALSE);
 }
-void SettingsWindow::Activate(float x,float y){for(auto& z:m_zones)if(Hit(z.rect,x,y)){auto action=z.action;m_status.clear();action();if(IsVisible()&&HasUnsavedChanges()&&on_layout_preview)on_layout_preview(m_draft);InvalidateRect(m_hwnd,nullptr,FALSE);break;}}
+void SettingsWindow::ChooseNetwork() {
+    if (!network_options) return;
+    const auto adapters = network_options();
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING | (m_draft.auto_select_adapter ? MF_CHECKED : 0), 1, L"Automatic");
+    for (size_t i = 0; i < adapters.size(); ++i) {
+        const auto& [id, label] = adapters[i];
+        const bool selected = !m_draft.auto_select_adapter && m_draft.adapter_name == id;
+        AppendMenuW(menu, MF_STRING | (selected ? MF_CHECKED : 0), i + 2, label.c_str());
+    }
+    POINT point{static_cast<LONG>(226 * Scale()), static_cast<LONG>(498 * Scale()) - m_viewport_y};
+    ClientToScreen(m_hwnd, &point);
+    const UINT choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, m_hwnd, nullptr);
+    DestroyMenu(menu);
+    if (choice == 0 || choice > adapters.size() + 1) return;
+    m_draft.auto_select_adapter = choice == 1;
+    m_draft.adapter_name = choice == 1 ? L"" : adapters[choice - 2].first;
+}
+
+void SettingsWindow::ChooseTaskbar() {
+    if (!taskbar_options) return;
+    const auto monitors = taskbar_options();
+    HMENU menu = CreatePopupMenu();
+    if (!menu) return;
+    AppendMenuW(menu, MF_STRING | (m_draft.taskbar_monitor.empty() ? MF_CHECKED : 0), 1, L"Primary taskbar");
+    for (size_t i = 0; i < monitors.size(); ++i) {
+        const auto& [id, label] = monitors[i];
+        AppendMenuW(menu, MF_STRING | (m_draft.taskbar_monitor == id ? MF_CHECKED : 0), i + 2, label.c_str());
+    }
+    POINT point{static_cast<LONG>(510 * Scale()), static_cast<LONG>(498 * Scale()) - m_viewport_y};
+    ClientToScreen(m_hwnd, &point);
+    const UINT choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, point.x, point.y, 0, m_hwnd, nullptr);
+    DestroyMenu(menu);
+    if (choice != 0 && choice <= monitors.size() + 1)
+        m_draft.taskbar_monitor = choice == 1 ? L"" : monitors[choice - 2].first;
+}
+
+void SettingsWindow::Activate(float x,float y){for(auto& z:m_zones)if(Hit(z.rect,x,y)){auto action=z.action;m_status.clear();if(action)action();if(IsVisible()&&HasUnsavedChanges()&&on_layout_preview)on_layout_preview(m_draft);InvalidateRect(m_hwnd,nullptr,FALSE);break;}}
 LRESULT CALLBACK SettingsWindow::LabelProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp,UINT_PTR,DWORD_PTR data){
     auto self=reinterpret_cast<SettingsWindow*>(data);
-    if(msg==WM_KEYDOWN&&(wp==VK_TAB||wp==VK_RETURN||wp==VK_ESCAPE)){SetFocus(self->m_hwnd);return 0;}
+    if (msg == WM_KEYDOWN && (wp == VK_TAB || wp == VK_RETURN || wp == VK_ESCAPE)) {
+        SetFocus(self->m_hwnd);
+        if (wp != VK_RETURN) SendMessageW(self->m_hwnd, WM_KEYDOWN, wp, lp);
+        return 0;
+    }
     return DefSubclassProc(hwnd,msg,wp,lp);
 }
 LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM lp){
@@ -120,17 +221,48 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM
     switch(message){
         case WM_PAINT:{PAINTSTRUCT p;BeginPaint(hwnd,&p);self->Render();EndPaint(hwnd,&p);return 0;}
         case WM_ERASEBKGND:return 1;
-        case WM_SIZE:self->PositionLabel();InvalidateRect(hwnd,nullptr,FALSE);return 0;
-        case WM_DPICHANGED:{auto r=reinterpret_cast<RECT*>(lp);SetWindowPos(hwnd,nullptr,r->left,r->top,r->right-r->left,r->bottom-r->top,SWP_NOZORDER|SWP_NOACTIVATE);return 0;}
+        case WM_SIZE:self->UpdateViewport(self->m_viewport_y);return 0;
+        case WM_DPICHANGED:
+            self->FitToMonitor(*reinterpret_cast<RECT*>(lp), LOWORD(wp));
+            return 0;
+        case WM_DISPLAYCHANGE: {
+            RECT proposed{};
+            GetWindowRect(hwnd, &proposed);
+            self->FitToMonitor(proposed, GetDpiForWindow(hwnd));
+            return 0;
+        }
+        case WM_VSCROLL: {
+            SCROLLINFO scroll{sizeof(scroll), SIF_ALL};
+            GetScrollInfo(hwnd, SB_VERT, &scroll);
+            int offset = self->m_viewport_y;
+            switch (LOWORD(wp)) {
+                case SB_LINEUP: offset -= 32; break;
+                case SB_LINEDOWN: offset += 32; break;
+                case SB_PAGEUP: offset -= scroll.nPage; break;
+                case SB_PAGEDOWN: offset += scroll.nPage; break;
+                case SB_THUMBTRACK: offset = scroll.nTrackPos; break;
+                case SB_TOP: offset = 0; break;
+                case SB_BOTTOM: offset = scroll.nMax; break;
+            }
+            self->UpdateViewport(offset);
+            return 0;
+        }
         case WM_COMMAND:if(LOWORD(wp)==1001&&HIWORD(wp)==EN_CHANGE){wchar_t label[41]{};GetWindowTextW(self->m_label_edit,label,41);self->m_draft.items[self->m_metric].custom_label=label;self->m_status.clear();if(self->IsVisible()&&self->on_layout_preview)self->on_layout_preview(self->m_draft);InvalidateRect(hwnd,nullptr,FALSE);}return 0;
         case WM_HSCROLL:{
             const HWND control=reinterpret_cast<HWND>(lp);int* values[]={&self->m_draft.taskbar_offset_x,&self->m_draft.taskbar_offset_y,&self->m_draft.item_spacing};
             for(int i=0;i<3;++i)if(control==self->m_layout_sliders[i]){*values[i]=static_cast<int>(SendMessageW(control,TBM_GETPOS,0,0));self->m_status.clear();if(self->on_layout_preview)self->on_layout_preview(self->m_draft);InvalidateRect(hwnd,nullptr,FALSE);return 0;}
             break;
         }
-        case WM_CTLCOLORSTATIC:if(GetDlgCtrlID(reinterpret_cast<HWND>(lp))>=1100&&GetDlgCtrlID(reinterpret_cast<HWND>(lp))<=1102){SetDCBrushColor(reinterpret_cast<HDC>(wp),RGB(17,24,36));return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));}break;
-        case WM_CTLCOLOREDIT:SetTextColor(reinterpret_cast<HDC>(wp),RGB(235,241,255));SetBkColor(reinterpret_cast<HDC>(wp),RGB(10,16,27));return reinterpret_cast<LRESULT>(self->m_edit_brush);
-        case WM_MOUSEMOVE:{float scale=self->Scale();float x=GET_X_LPARAM(lp)/scale,y=GET_Y_LPARAM(lp)/scale;int hover=-1;
+        case WM_CTLCOLORSTATIC:if(GetDlgCtrlID(reinterpret_cast<HWND>(lp))>=1100&&GetDlgCtrlID(reinterpret_cast<HWND>(lp))<=1102){SetDCBrushColor(reinterpret_cast<HDC>(wp),Theme::D2DToColorRef(self->m_palette.Field()));return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));}break;
+        case WM_CTLCOLOREDIT: {
+            const HDC dc = reinterpret_cast<HDC>(wp);
+            const auto background = Theme::D2DToColorRef(self->m_palette.Field());
+            SetTextColor(dc, Theme::D2DToColorRef(self->m_palette.Ink(0xEBF1FF)));
+            SetBkColor(dc, background);
+            SetDCBrushColor(dc, background);
+            return reinterpret_cast<LRESULT>(GetStockObject(DC_BRUSH));
+        }
+        case WM_MOUSEMOVE:{float scale=self->Scale();float x=GET_X_LPARAM(lp)/scale,y=(GET_Y_LPARAM(lp)+self->m_viewport_y)/scale;int hover=-1;
             for(size_t i=0;i<self->m_zones.size();++i)if(Hit(self->m_zones[i].rect,x,y)){hover=static_cast<int>(i);break;}
             if(hover!=self->m_hover){self->m_hover=hover;InvalidateRect(hwnd,nullptr,FALSE);}SetCursor(LoadCursorW(nullptr,hover>=0?IDC_HAND:IDC_ARROW));
             if(!self->m_tracking){TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};TrackMouseEvent(&track);self->m_tracking=true;}return 0;}
@@ -143,18 +275,37 @@ LRESULT CALLBACK SettingsWindow::WndProc(HWND hwnd,UINT message,WPARAM wp,LPARAM
                 if(next!=self->m_usage_scroll){self->m_usage_scroll=next;InvalidateRect(hwnd,nullptr,FALSE);}
                 return 0;
             }
-            break;
+            self->UpdateViewport(self->m_viewport_y - GET_WHEEL_DELTA_WPARAM(wp) / 3);
+            return 0;
         }
-        case WM_LBUTTONUP:self->Activate(GET_X_LPARAM(lp)/self->Scale(),GET_Y_LPARAM(lp)/self->Scale());return 0;
+        case WM_LBUTTONUP:self->Activate(GET_X_LPARAM(lp)/self->Scale(),(GET_Y_LPARAM(lp)+self->m_viewport_y)/self->Scale());return 0;
         case WM_KEYDOWN:
             if(wp==VK_ESCAPE){self->Hide();return 0;}
-            if(wp==VK_TAB&&!self->m_zones.empty()){int direction=GetKeyState(VK_SHIFT)<0?-1:1;self->m_focus=(self->m_focus+direction+static_cast<int>(self->m_zones.size()))%static_cast<int>(self->m_zones.size());InvalidateRect(hwnd,nullptr,FALSE);return 0;}
-            if((wp==VK_RETURN||wp==VK_SPACE)&&self->m_focus>=0&&self->m_focus<static_cast<int>(self->m_zones.size())){auto action=self->m_zones[self->m_focus].action;action();if(self->IsVisible()&&self->HasUnsavedChanges()&&self->on_layout_preview)self->on_layout_preview(self->m_draft);InvalidateRect(hwnd,nullptr,FALSE);return 0;}break;
+            if (wp == VK_TAB && !self->m_zones.empty()) {
+                const int direction = GetKeyState(VK_SHIFT) < 0 ? -1 : 1;
+                const int count = static_cast<int>(self->m_zones.size());
+                if (self->m_focus < 0) self->m_focus = direction > 0 ? 0 : count - 1;
+                else self->m_focus = (self->m_focus + direction + count) % count;
+                const auto& zone = self->m_zones[self->m_focus];
+                RECT client{};
+                GetClientRect(hwnd, &client);
+                const float scale = self->Scale();
+                const int top = static_cast<int>(zone.rect.top * scale);
+                const int bottom = static_cast<int>(std::ceil(zone.rect.bottom * scale));
+                self->UpdateViewport(std::clamp(self->m_viewport_y, (std::min)(top, bottom - static_cast<int>(client.bottom)), top));
+                if (zone.native) SetFocus(zone.native);
+                return 0;
+            }
+            if (wp == VK_PRIOR || wp == VK_NEXT) {
+                SendMessageW(hwnd, WM_VSCROLL, wp == VK_PRIOR ? SB_PAGEUP : SB_PAGEDOWN, 0);
+                return 0;
+            }
+            if((wp==VK_RETURN||wp==VK_SPACE)&&self->m_focus>=0&&self->m_focus<static_cast<int>(self->m_zones.size())){auto action=self->m_zones[self->m_focus].action;if(action)action();if(self->IsVisible()&&self->HasUnsavedChanges()&&self->on_layout_preview)self->on_layout_preview(self->m_draft);InvalidateRect(hwnd,nullptr,FALSE);return 0;}break;
         case WM_CLOSE:self->Hide();return 0;
     }
     return DefWindowProcW(hwnd,message,wp,lp);
 }
-void SettingsWindow::Text(const std::wstring& text,float x,float y,float width,float size,bool bold,D2D1_COLOR_F color){m_renderer->SetFont(L"Segoe UI",size,bold);m_renderer->DrawText(text,D2D1::RectF(x,y,x+width,y+size*1.6f+2),color);}
+void SettingsWindow::Text(const std::wstring& text,float x,float y,float width,float size,bool bold,D2D1_COLOR_F color){m_renderer->SetFont(L"Segoe UI",size,bold);m_renderer->DrawText(text,D2D1::RectF(x,y,x+width,y+size*1.6f+2),m_palette.Ink(color));}
 std::wstring SettingsWindow::Ellipsize(const std::wstring& text,float max_width,float size,bool bold){
     if(text.empty()||max_width<=8.0f)return L"";
     m_renderer->SetFont(L"Segoe UI",size,bold);
@@ -169,47 +320,63 @@ void SettingsWindow::TextRight(const std::wstring& text,float right_x,float y,fl
     const std::wstring fitted=Ellipsize(text,max_width,size,bold);
     if(fitted.empty())return;
     const float w=m_renderer->MeasureText(fitted).width;
-    m_renderer->DrawText(fitted,D2D1::RectF(right_x-w-2.0f,y,right_x+2.0f,y+size*1.6f+2),color);
+    m_renderer->DrawText(fitted,D2D1::RectF(right_x-w-2.0f,y,right_x+2.0f,y+size*1.6f+2),m_palette.Ink(color));
 }
 void SettingsWindow::TextCenter(const std::wstring& text,float x,float y,float width,float size,bool bold,D2D1_COLOR_F color){
     const std::wstring fitted=Ellipsize(text,width-4.0f,size,bold);
     if(fitted.empty())return;
     const float w=m_renderer->MeasureText(fitted).width;
     const float tx=x+(std::max)(0.0f,(width-w)*0.5f);
-    m_renderer->DrawText(fitted,D2D1::RectF(tx,y,x+width,y+size*1.6f+2),color);
+    m_renderer->DrawText(fitted,D2D1::RectF(tx,y,x+width,y+size*1.6f+2),m_palette.Ink(color));
 }
-void SettingsWindow::Card(float x,float y,float width,float height){auto r=D2D1::RectF(x,y,x+width,y+height);m_renderer->FillRoundedRect(r,14,RGBF(0x111824));m_renderer->DrawRoundedRect(r,14,RGBF(0x263349),1);}
+void SettingsWindow::Card(float x,float y,float width,float height){m_palette.DrawCard(*m_renderer,D2D1::RectF(x,y,x+width,y+height),13);}
 void SettingsWindow::Section(float y,float height,const std::wstring& title,const std::wstring& description){
     Card(206,y,592,height);
-    Text(title,226,y+14,550,13,true);
+    Text(title,226,y+13,550,15,true);
     if(!description.empty())Text(description,226,y+36,550,11,false,RGBF(0x91A0B9));
 }
 void SettingsWindow::Navigation(int page,float y,const std::wstring& title){
     const auto rect=D2D1::RectF(22,y,170,y+32);
-    const int index=static_cast<int>(m_zones.size());const bool selected=m_page==page;
-    if(selected||index==m_hover)m_renderer->FillRoundedRect(rect,6,RGBF(selected?0x19314E:0x182231));
-    if(selected)m_renderer->FillRoundedRect(D2D1::RectF(22,y+8,25,y+24),1.5f,RGBF(0x70B9FF));
-    if(index==m_focus)m_renderer->DrawRoundedRect(rect,6,RGBF(0x8DC8FF),1.5f);
-    Text(title,34,y+7,132,11.5f,selected,RGBF(selected?0xDDEEFF:0xA5B5CB));
+    const int index = static_cast<int>(m_zones.size());
+    const bool hovered = index == m_hover;
+    if (m_page == page) {
+        m_palette.DrawControl(*m_renderer, rect, 8, true, hovered);
+        auto marker = m_palette.OnAccent();
+        marker.a = 0.40f;
+        m_renderer->FillRoundedRect(D2D1::RectF(25,y+7,28,y+25),1.5f,marker);
+        ControlLabel(rect,title,11.5f,true,true,false);
+    } else {
+        if (hovered) {
+            auto tint = m_palette.Accent();
+            tint.a = 0.10f;
+            m_renderer->FillRoundedRect(rect,8,tint);
+        }
+        Text(title,34,y+7,132,11.5f,false,RGBF(0xA8B5C8));
+    }
+    if(index==m_focus)m_renderer->DrawRoundedRect(rect,8,m_palette.Accent(),1.5f);
     m_zones.push_back({rect,[this,page](){Page(page);}});
+}
+void SettingsWindow::ControlLabel(D2D1_RECT_F rect, const std::wstring& label, float size,
+                                  bool selected, bool enabled, bool centered) {
+    const auto text = Ellipsize(label, rect.right-rect.left-24, size, selected);
+    const float x = centered ? (rect.left+rect.right-m_renderer->MeasureText(text).width)*0.5f : rect.left+12;
+    const float y = rect.top+(rect.bottom-rect.top-size*1.34f)*0.5f;
+    const auto color = selected ? m_palette.OnAccent() : m_palette.Ink(enabled ? 0xE8EFF9 : 0x91A0B9);
+    m_renderer->DrawText(text,D2D1::RectF(x,y,rect.right-7,rect.bottom),color);
 }
 void SettingsWindow::Button(D2D1_RECT_F rect,const std::wstring& text,std::function<void()> action,bool selected){
     int index=static_cast<int>(m_zones.size());bool hover=index==m_hover;
-    m_renderer->FillRoundedRect(rect,7,RGBF(selected?0x193D64:hover?0x26384F:0x182231));
-    m_renderer->DrawRoundedRect(rect,7,RGBF(selected?0x65ADFA:hover?0x4F78AC:0x34435B),1);
-    if(index==m_focus)m_renderer->DrawRoundedRect(rect,9,RGBF(0x8DC8FF),2);
-    Text(text,rect.left+12,rect.top+(rect.bottom-rect.top-18)/2,rect.right-rect.left-20,12,selected);
+    m_palette.DrawControl(*m_renderer,rect,8,selected,hover);
+    if(index==m_focus)m_renderer->DrawRoundedRect(rect,8,m_palette.Accent(),2);
+    ControlLabel(rect,text,12,selected,true,rect.right-rect.left<48);
     m_zones.push_back({rect,std::move(action)});
 }
 void SettingsWindow::PillButton(D2D1_RECT_F rect,const std::wstring& text,std::function<void()> action,bool selected,bool enabled,float font_size){
     int index=static_cast<int>(m_zones.size());
     bool hover=enabled&&(index==m_hover);
-    m_renderer->FillRoundedRect(rect,7,RGBF(!enabled?0x101722:selected?0x176BD1:hover?0x26384F:0x182231));
-    m_renderer->DrawRoundedRect(rect,7,RGBF(!enabled?0x1F293A:selected?0x6AB8FF:hover?0x4F78AC:0x34435B),1);
-    if(enabled&&index==m_focus)m_renderer->DrawRoundedRect(rect,7,RGBF(0x8DC8FF),2);
-    const D2D1_COLOR_F col=!enabled?RGBF(0x526178):selected?RGBF(0xFFFFFF):RGBF(0xD3DFEF);
-    const float ty=rect.top+(rect.bottom-rect.top-(font_size*1.35f))*0.5f;
-    TextCenter(text,rect.left,ty,rect.right-rect.left,font_size,selected,col);
+    m_palette.DrawControl(*m_renderer,rect,7,selected,hover,enabled);
+    if(enabled&&index==m_focus)m_renderer->DrawRoundedRect(rect,7,m_palette.Accent(),2);
+    ControlLabel(rect,text,font_size,selected&&enabled,enabled,true);
     if(enabled)m_zones.push_back({rect,std::move(action)});
 }
 void SettingsWindow::Toggle(float y,const std::wstring& title,const std::wstring& subtitle,bool& value,float x,float width){
@@ -217,10 +384,12 @@ void SettingsWindow::Toggle(float y,const std::wstring& title,const std::wstring
     const int index=static_cast<int>(m_zones.size());const float left=x+width-44;
     TextRight(value?L"On":L"Off",left-10,y+8,34,11,false,RGBF(0xA9BAD0));
     const auto rect=D2D1::RectF(left,y+6,x+width,y+30);
-    m_renderer->FillRoundedRect(rect,12,RGBF(value?0x3C91ED:0x334155));
-    if(index==m_hover||index==m_focus)m_renderer->DrawRoundedRect(rect,12,RGBF(0xA3D2FF),1.5f);
+    m_palette.DrawControl(*m_renderer,rect,12,value,index==m_hover);
+    if(index==m_focus)m_renderer->DrawRoundedRect(rect,12,m_palette.Accent(),1.5f);
     const float knob=left+(value?23.0f:3.0f);
-    m_renderer->FillRoundedRect(D2D1::RectF(knob,y+9,knob+18,y+27),9,RGBF(0xFFFFFF));
+    const auto knob_rect=D2D1::RectF(knob,y+9,knob+18,y+27);
+    m_renderer->FillGradientRoundedRect(knob_rect,9,RGBF(0xFFFFFF),RGBF(0xE3D5C9));
+    m_renderer->DrawRoundedRect(knob_rect,9,m_palette.Border(0x4A4F60));
     m_zones.push_back({D2D1::RectF(x,y,x+width,y+36),[&value](){value=!value;}});
 }
 void SettingsWindow::Stepper(float x,float y,const std::wstring& title,int& value,int min,int max,int step,float width){
@@ -234,12 +403,11 @@ void SettingsWindow::Checkbox(float x,float y,const std::wstring& title,bool& va
     auto box_rect=D2D1::RectF(x,y+1,x+box_size,y+1+box_size);
     int index=static_cast<int>(m_zones.size());
     bool hover=index==m_hover;
-    m_renderer->FillRoundedRect(box_rect,4,RGBF(value?0x176BD1:hover?0x1E2B3D:0x111824));
-    m_renderer->DrawRoundedRect(box_rect,4,RGBF(value?0x6AB8FF:hover?0x4F78AC:0x34435B),1);
-    if(index==m_focus)m_renderer->DrawRoundedRect(box_rect,4,RGBF(0x8DC8FF),2);
+    m_palette.DrawControl(*m_renderer,box_rect,4,value,hover);
+    if(index==m_focus)m_renderer->DrawRoundedRect(box_rect,4,m_palette.Accent(),2);
     if(value){
-        m_renderer->DrawLine(D2D1::Point2F(x+4.5f,y+10.0f),D2D1::Point2F(x+7.5f,y+13.5f),RGBF(0xFFFFFF),2.0f);
-        m_renderer->DrawLine(D2D1::Point2F(x+7.5f,y+13.5f),D2D1::Point2F(x+13.5f,y+5.5f),RGBF(0xFFFFFF),2.0f);
+        m_renderer->DrawLine(D2D1::Point2F(x+4.5f,y+10.0f),D2D1::Point2F(x+7.5f,y+13.5f),m_palette.OnAccent(),2.0f);
+        m_renderer->DrawLine(D2D1::Point2F(x+7.5f,y+13.5f),D2D1::Point2F(x+13.5f,y+5.5f),m_palette.OnAccent(),2.0f);
     }
     Text(title,x+26,y+2,width-26,12,value,value?RGBF(0xFFFFFF):RGBF(0xC5D1E0));
     m_zones.push_back({D2D1::RectF(x,y,x+width,y+22),[&value,on_change](){value=!value;if(on_change)on_change(value);}});
@@ -247,14 +415,17 @@ void SettingsWindow::Checkbox(float x,float y,const std::wstring& title,bool& va
 void SettingsWindow::Render(){
     if(!m_renderer)return;RECT r{};GetClientRect(m_hwnd,&r);if(!r.right||!r.bottom)return;
     m_renderer->Resize(r.right,r.bottom);
-    if(!m_renderer->BeginDraw(RGBF(0x080C13)))return;
+    m_palette.RefreshContrast();
+    if(!m_renderer->BeginDraw(m_palette.Background()))return;
     auto* target=m_renderer->GetTarget();
     if(!target)return;
     float dx=96,dy=96;target->GetDpi(&dx,&dy);float transform=Scale()/(dx/96.0f);
-    target->SetTransform(D2D1::Matrix3x2F::Scale(transform,transform));m_zones.clear();m_bucket_zone_start=-1;m_bucket_zone_count=0;
-    m_renderer->FillRoundedRect(D2D1::RectF(10,10,182,H-10),16,RGBF(0x0E1521));
-    m_renderer->FillGradientRoundedRect(D2D1::RectF(25,29,57,61),10,RGBF(0x53A9FF),RGBF(0x2859D9));
-    Text(L"Y",34,31,20,20,true);Text(L"Yash Monitor",68,29,110,15,true);Text(L"Settings",68,51,100,10,false,RGBF(0x91A0B9));
+    target->SetTransform(D2D1::Matrix3x2F::Scale(transform,transform) *
+                         D2D1::Matrix3x2F::Translation(0, -m_viewport_y * 96.0f / dy));m_zones.clear();m_bucket_zone_start=-1;m_bucket_zone_count=0;
+    m_palette.DrawBackground(*m_renderer,D2D1::RectF(0,0,r.right/Scale(),H));
+    m_palette.DrawRail(*m_renderer,D2D1::RectF(10,10,182,H-10),14);
+    m_palette.DrawControl(*m_renderer,D2D1::RectF(25,29,57,61),9,true,false);
+    m_renderer->SetFont(L"Segoe UI",20,true);m_renderer->DrawText(L"Y",34,31,m_palette.OnAccent());Text(L"Yash Monitor",68,29,110,15,true);Text(L"Settings",68,51,100,10,false,RGBF(0x91A0B9));
     Navigation(0,85,L"Overview");
     Text(L"WIDGET",34,132,130,9,true,RGBF(0x7388A6));
     Navigation(1,152,L"Appearance");Navigation(2,187,L"Layout & position");
@@ -263,25 +434,24 @@ void SettingsWindow::Render(){
     Navigation(4,326,L"Data usage");Navigation(7,361,L"Alerts");Navigation(8,396,L"Performance & sensors");
     Text(L"APPLICATION",34,445,130,9,true,RGBF(0x7388A6));
     Navigation(5,465,L"Startup & updates");
-    m_renderer->FillRoundedRect(D2D1::RectF(24,520,168,574),9,RGBF(0x111D2D));
-    m_renderer->FillRoundedRect(D2D1::RectF(36,535,42,541),3,RGBF(HasUnsavedChanges()?0xF3BC6A:0x67D8AB));
+    m_palette.DrawCard(*m_renderer,D2D1::RectF(24,520,168,574),8);
+    m_renderer->FillRoundedRect(D2D1::RectF(36,535,42,541),3,m_palette.Ink(HasUnsavedChanges()?0xF3BC6A:0x67D8AB));
     Text(HasUnsavedChanges()?L"Unsaved changes":L"All changes saved",49,529,112,10,true);
     Text(L"Live preview enabled",36,550,126,9.5f,false,RGBF(0x8E9DB4));
     const wchar_t* titles[]={L"Overview",L"Appearance",L"Layout & position",L"Metrics & labels",L"Data usage",L"Startup & updates",L"Value colours",L"Alerts",L"Performance & sensors"};
-    const wchar_t* descriptions[]={L"Your live widget, current readings and quick settings.",L"Set the widget theme and default typography.",L"Arrange your metrics and fine-tune their taskbar position.",L"Select a metric to adjust its visibility, label and size.",L"Explore app, service and timeline usage reported by Windows.",L"Manage sign-in behaviour and application updates.",L"Choose a fixed colour or let values change with intensity.",L"Choose when high usage and temperature trigger a notification.",L"Balance refresh speed with background work and inspect sensors."};
-    Text(titles[m_page],206,28,600,22,true);Text(descriptions[m_page],207,69,590,12,false,RGBF(0x91A0B9));
+    const wchar_t* descriptions[]={L"Your live widget, current readings and quick settings.",L"Set the app window theme and widget typography.",L"Arrange your metrics and fine-tune their taskbar position.",L"Select a metric to adjust its visibility, label and size.",L"Explore app, service and timeline usage reported by Windows.",L"Manage sign-in behaviour and application updates.",L"Choose a fixed colour or let values change with intensity.",L"Choose when high usage and temperature trigger a notification.",L"Balance refresh speed with background work and inspect sensors."};
+    Text(titles[m_page],206,27,600,26,true);Text(descriptions[m_page],207,70,590,12,false,RGBF(0x91A0B9));
     auto data=data_snapshot?data_snapshot():TelemetryData{};
     auto usage=usage_snapshot?usage_snapshot():std::pair<UsageTotal,UsageTotal>{};
     if(m_page==0){
         Card(206,110,592,140);Text(L"YOUR LIVE WIDGET",224,125,300,10,true,RGBF(0x8AA7D1));
-        m_renderer->FillRoundedRect(D2D1::RectF(222,158,780,232),11,RGBF(0x090E16));
+        m_renderer->FillRoundedRect(D2D1::RectF(222,158,780,232),11,D2D1::ColorF(m_theme.IsDark() ? 0x090E16 : 0xF3F5F9));
         m_renderer->SetFont(m_draft.font_family,static_cast<float>(m_draft.font_size),m_draft.font_bold);
         m_preview->SetSpeedFormat(m_draft.compact,m_draft.speed_unit_bits,m_draft.speed_unit);
         m_preview->SetShowUnitSigns(m_draft.show_unit_signs);
         m_preview->SetStatValueGap(m_draft.stat_value_gap);
         m_preview->SetThresholds(m_draft);
-        auto enabled=m_draft.GetEnabledItemsSorted();
-        FilterMetricsForHardware(enabled,data.has_dedicated_gpu);
+        const auto enabled = m_draft.GetWidgetItems(data);
         auto items=m_preview->PrepareItems(data,enabled,m_draft.thermal_colors,nullptr,&m_draft.custom_value_colors);
         m_renderer->GetTarget()->PushAxisAlignedClip(D2D1::RectF(228,163,774,228),D2D1_ANTIALIAS_MODE_ALIASED);
         if(m_draft.layout==LayoutDirection::AutoCompact)m_preview->RenderAutoCompact(items,232,166,static_cast<float>(m_draft.item_spacing),52,26);
@@ -298,9 +468,9 @@ void SettingsWindow::Render(){
         Toggle(395,L"Start with Windows",L"Sign in and your widget is ready, with sensor privileges.",m_draft.auto_start,224,552);
         Toggle(452,L"Hide for full-screen apps",L"Keep games and videos distraction-free.",m_draft.hide_on_fullscreen,224,552);
     }else if(m_page==1){
-        Section(110,120,L"Widget theme",L"Follow Windows or choose a fixed appearance for the taskbar widget.");
+        Section(110,120,L"App theme",L"Choose the appearance of Settings, Quick Panel and the usage card.");
         const wchar_t* themes[]={L"auto",L"dark",L"light"};const wchar_t* themeNames[]={L"Match Windows",L"Dark",L"Light"};
-        for(int i=0;i<3;++i)Button(D2D1::RectF(226.0f+i*187,177,401.0f+i*187,211),themeNames[i],[this,i](){const wchar_t* values[]={L"auto",L"dark",L"light"};m_draft.theme=values[i];},m_draft.theme==themes[i]);
+        for(int i=0;i<3;++i)Button(D2D1::RectF(226.0f+i*187,177,401.0f+i*187,211),themeNames[i],[this,i](){const wchar_t* values[]={L"auto",L"dark",L"light"};m_draft.theme=values[i];if(!HasUnsavedChanges()&&on_preview_finished)on_preview_finished();},m_draft.theme==themes[i]);
         Section(244,174,L"Typography",L"Default font for all metrics. Individual overrides are in Metrics & labels.");
         const wchar_t* families[]={L"Segoe UI",L"Consolas",L"Tahoma"};
         for(int i=0;i<3;++i)Button(D2D1::RectF(226.0f+i*187,310,401.0f+i*187,344),families[i],[this,i](){const wchar_t* fonts[]={L"Segoe UI",L"Consolas",L"Tahoma"};m_draft.font_family=fonts[i];},m_draft.font_family==families[i]);
@@ -320,6 +490,7 @@ void SettingsWindow::Render(){
             const int values[]={m_draft.taskbar_offset_x,m_draft.taskbar_offset_y,m_draft.item_spacing};
             for(int i=0;i<3;++i){const float y=192.0f+i*88;
                 Text(names[i],234,y,420,13,true);Text(std::format(L"{} px",values[i]),681,y,95,13,true,RGBF(0x74BDFF));
+                m_zones.push_back({D2D1::RectF(234,y+33,768,y+63), {}, m_layout_sliders[i]});
                 Text(left[i],238,y+63,240,11,false,RGBF(0x91A0B9));Text(right[i],717,y+63,70,11,false,RGBF(0x91A0B9));
             }
             Text(L"Auto keeps a small gutter. Negative spacing allows overlap.",234,449,540,11,false,RGBF(0x91A0B9));
@@ -359,7 +530,8 @@ void SettingsWindow::Render(){
             else{bool any=false;for(const auto& [k,cfg]:m_draft.items)if(cfg.show_unit){any=true;break;}m_draft.show_unit_signs=any;}
         });
         Text(L"CUSTOM LABEL  (blank = automatic)",460,320,315,10,true,RGBF(0x91A0B9));
-        m_renderer->FillRoundedRect(D2D1::RectF(456,346,777,377),7,RGBF(0x0A101B));m_renderer->DrawRoundedRect(D2D1::RectF(456,346,777,377),7,RGBF(0x34435B),1);
+        m_renderer->FillRoundedRect(D2D1::RectF(456,346,777,377),7,m_palette.Field());m_renderer->DrawRoundedRect(D2D1::RectF(456,346,777,377),7,m_palette.Border(0x34435B),1);
+        m_zones.push_back({D2D1::RectF(456,346,777,377), {}, m_label_edit});
         Text(L"DISPLAY ORDER",460,408,315,10,true,RGBF(0x91A0B9));
         Button(D2D1::RectF(460,434,608,468),L"Move left / up",[this](){MoveMetric(-1);});Button(D2D1::RectF(624,434,776,468),L"Move right / down",[this](){MoveMetric(1);});
         Text(L"Two rows fills each column top, then bottom.",460,485,315,10,false,RGBF(0x91A0B9));
@@ -481,8 +653,8 @@ void SettingsWindow::Render(){
                 const int zone_idx=static_cast<int>(m_zones.size());
                 const bool is_sel=(selected_entry==item);
                 const bool is_hov=(zone_idx==m_hover);
-                m_renderer->FillRoundedRect(row_rect,7.0f,RGBF(is_sel?0x162944:is_hov?0x182334:0x0C121C));
-                m_renderer->DrawRoundedRect(row_rect,7.0f,RGBF(is_sel?0x58A6FF:is_hov?0x3D5980:0x1E293B),1.0f);
+                m_renderer->FillRoundedRect(row_rect,7.0f,m_palette.Surface(is_sel?0x162944:is_hov?0x182334:0x0C121C));
+                m_renderer->DrawRoundedRect(row_rect,7.0f,m_palette.Border(is_sel?0x58A6FF:is_hov?0x3D5980:0x1E293B),1.0f);
                 const std::wstring row_id=item->id;
                 m_zones.push_back({row_rect,[this,row_id](){
                     m_selected_app_id=(m_selected_app_id==row_id)?L"":row_id;
@@ -490,20 +662,20 @@ void SettingsWindow::Render(){
                 }});
 
                 const bool is_svc=(item->category==AppUsageCategory::Service);
-                m_renderer->FillRoundedRect(D2D1::RectF(222.0f,ry+5.0f,252.0f,ry+18.5f),4.0f,RGBF(is_svc?0x16332D:0x16314F));
+                m_renderer->FillRoundedRect(D2D1::RectF(222.0f,ry+5.0f,252.0f,ry+18.5f),4.0f,m_palette.Surface(is_svc?0x16332D:0x16314F));
                 TextCenter(is_svc?L"SVC":L"APP",222.0f,ry+5.5f,30.0f,8.5f,true,is_svc?RGBF(0x91DFC1):RGBF(0x78BCFF));
                 Text(Ellipsize(item->display_name,180.0f,11.5f,true),258.0f,ry+3.0f,182.0f,11.5f,true,RGBF(0xEDF3FF));
                 TextRight(FormatMemory(item->Combined()),524.0f,ry+3.0f,84.0f,11.5f,true,RGBF(0xFFFFFF));
 
                 const float track_x=222.0f,track_w=302.0f,bar_y=ry+21.5f;
-                m_renderer->FillRoundedRect(D2D1::RectF(track_x,bar_y,track_x+track_w,bar_y+3.0f),1.5f,RGBF(0x182232));
+                m_renderer->FillRoundedRect(D2D1::RectF(track_x,bar_y,track_x+track_w,bar_y+3.0f),1.5f,m_palette.Surface(0x182232));
                 const uint64_t comb=item->Combined();
                 if(comb>0){
                     const float ratio=static_cast<float>(comb)/static_cast<float>(top_bytes);
                     const float fill_w=(std::max)(3.0f,ratio*track_w);
                     const float down_w=fill_w*(static_cast<float>(item->download)/static_cast<float>(comb));
-                    if(down_w>0.5f)m_renderer->FillRoundedRect(D2D1::RectF(track_x,bar_y,track_x+down_w,bar_y+3.0f),1.5f,RGBF(0x53A9FF));
-                    if(fill_w-down_w>0.5f)m_renderer->FillRoundedRect(D2D1::RectF(track_x+down_w,bar_y,track_x+fill_w,bar_y+3.0f),1.5f,RGBF(0x67D8AB));
+                    if(down_w>0.5f)m_renderer->FillRoundedRect(D2D1::RectF(track_x,bar_y,track_x+down_w,bar_y+3.0f),1.5f,m_palette.Ink(0x53A9FF));
+                    if(fill_w-down_w>0.5f)m_renderer->FillRoundedRect(D2D1::RectF(track_x+down_w,bar_y,track_x+fill_w,bar_y+3.0f),1.5f,m_palette.Ink(0x67D8AB));
                 }
 
                 const std::wstring dl_ul=std::format(L"\u2193{}  \u2191{}",FormatMemory(item->download),FormatMemory(item->upload));
@@ -567,9 +739,9 @@ void SettingsWindow::Render(){
         }
 
         const float chart_x=562.0f,chart_w=224.0f,plot_top=272.0f,plot_bot=352.0f,plot_h=plot_bot-plot_top;
-        m_renderer->DrawLine(D2D1::Point2F(chart_x,plot_top),D2D1::Point2F(chart_x+chart_w,plot_top),RGBF(0x182130),1.0f);
-        m_renderer->DrawLine(D2D1::Point2F(chart_x,plot_top+plot_h*0.5f),D2D1::Point2F(chart_x+chart_w,plot_top+plot_h*0.5f),RGBF(0x182130),1.0f);
-        m_renderer->DrawLine(D2D1::Point2F(chart_x,plot_bot),D2D1::Point2F(chart_x+chart_w,plot_bot),RGBF(0x2B3B55),1.0f);
+        m_renderer->DrawLine(D2D1::Point2F(chart_x,plot_top),D2D1::Point2F(chart_x+chart_w,plot_top),m_palette.Border(0x182130),1.0f);
+        m_renderer->DrawLine(D2D1::Point2F(chart_x,plot_top+plot_h*0.5f),D2D1::Point2F(chart_x+chart_w,plot_top+plot_h*0.5f),m_palette.Border(0x182130),1.0f);
+        m_renderer->DrawLine(D2D1::Point2F(chart_x,plot_bot),D2D1::Point2F(chart_x+chart_w,plot_bot),m_palette.Border(0x2B3B55),1.0f);
 
         if(!chart_timeline.empty()){
             const size_t count=chart_timeline.size();
@@ -584,7 +756,7 @@ void SettingsWindow::Render(){
                 const int bi=static_cast<int>(i);
                 const bool active=(zone_idx==m_hover)||(bi==m_selected_bucket_idx);
                 if(active){
-                    m_renderer->FillRoundedRect(D2D1::RectF(sx+1.0f,plot_top,sx+slot_w-1.0f,plot_bot),3.0f,RGBF(0x172942));
+                    m_renderer->FillRoundedRect(D2D1::RectF(sx+1.0f,plot_top,sx+slot_w-1.0f,plot_bot),3.0f,m_palette.Surface(0x172942));
                 }
                 const uint64_t comb=chart_timeline[i].Combined();
                 if(comb>0&&max_bucket>0){
@@ -593,10 +765,10 @@ void SettingsWindow::Render(){
                     const float up_h=h_total*(static_cast<float>(chart_timeline[i].upload)/static_cast<float>(comb));
                     const float down_h=h_total-up_h;
                     if(down_h>0.5f){
-                        m_renderer->FillRoundedRect(D2D1::RectF(bx,plot_bot-down_h,bx+bar_w,plot_bot),1.5f,RGBF(active?0x6EC0FF:0x479DF5));
+                        m_renderer->FillRoundedRect(D2D1::RectF(bx,plot_bot-down_h,bx+bar_w,plot_bot),1.5f,m_palette.Ink(active?0x6EC0FF:0x479DF5));
                     }
                     if(up_h>0.5f){
-                        m_renderer->FillRoundedRect(D2D1::RectF(bx,plot_bot-h_total,bx+bar_w,plot_bot-down_h),1.5f,RGBF(active?0x8CF2C9:0x5FCE9F));
+                        m_renderer->FillRoundedRect(D2D1::RectF(bx,plot_bot-h_total,bx+bar_w,plot_bot-down_h),1.5f,m_palette.Ink(active?0x8CF2C9:0x5FCE9F));
                     }
                 }
                 m_zones.push_back({hit_rect,[this,bi](){
@@ -615,8 +787,8 @@ void SettingsWindow::Render(){
         const int inspect_idx=hovered_bucket>=0?hovered_bucket
             :(m_selected_bucket_idx>=0&&m_selected_bucket_idx<static_cast<int>(chart_timeline.size())?m_selected_bucket_idx:peak_idx);
 
-        m_renderer->FillRoundedRect(D2D1::RectF(562,374,786,418),6.0f,RGBF(0x0B1019));
-        m_renderer->DrawRoundedRect(D2D1::RectF(562,374,786,418),6.0f,RGBF(0x223046),1.0f);
+        m_renderer->FillRoundedRect(D2D1::RectF(562,374,786,418),6.0f,m_palette.Surface(0x0B1019));
+        m_renderer->DrawRoundedRect(D2D1::RectF(562,374,786,418),6.0f,m_palette.Border(0x223046),1.0f);
         if(inspect_idx>=0&&inspect_idx<static_cast<int>(chart_timeline.size())){
             const auto& b=chart_timeline[inspect_idx];
             const std::wstring tag=hovered_bucket>=0?L"Window: ":(m_selected_bucket_idx>=0?L"Selected: ":L"Peak: ");
@@ -629,8 +801,8 @@ void SettingsWindow::Render(){
         }
 
         // Bottom inspector: Live active Windows services or Peak/Last Active timestamps
-        m_renderer->FillRoundedRect(D2D1::RectF(562,424,786,474),6.0f,RGBF(0x0C121C));
-        m_renderer->DrawRoundedRect(D2D1::RectF(562,424,786,474),6.0f,RGBF(0x1D283A),1.0f);
+        m_renderer->FillRoundedRect(D2D1::RectF(562,424,786,474),6.0f,m_palette.Surface(0x0C121C));
+        m_renderer->DrawRoundedRect(D2D1::RectF(562,424,786,474),6.0f,m_palette.Border(0x1D283A),1.0f);
         if(selected_entry&&selected_entry->category!=AppUsageCategory::Service){
             Text(L"ACTIVITY TIMESTAMPS",570,429,208,9.0f,true,RGBF(0x91A0B9));
             Text(Ellipsize(L"Peak: "+(selected_entry->peak_when.empty()?L"\u2014":selected_entry->peak_when),210.0f,10.0f,false),570,443,210,10.0f,false,RGBF(0xD5E1F2));
@@ -685,9 +857,12 @@ void SettingsWindow::Render(){
         PillButton(D2D1::RectF(698,493,788,519),L"Open folder",[this](){if(on_open_history)on_open_history();},false,true,11.0f);
     }else if(m_page==5){
         Section(110,186,L"Sign-in startup");
-        Toggle(156,L"Start with Windows",m_startup_ready?L"Elevated sign-in startup is configured.":L"Sensor access may require administrator privileges.",m_draft.auto_start,226,550);
+        Toggle(156,L"Start with Windows",m_startup_ready?L"Sign-in startup is registered.":L"Starts the monitor when you sign in.",m_draft.auto_start,226,550);
         Text(L"If the widget does not start at sign-in, repair its startup registration.",226,222,550,11,false,RGBF(0x91A0B9));
-        Button(D2D1::RectF(226,250,410,282),L"Repair startup",[this](){if(on_repair_startup)on_repair_startup();m_startup_ready=startup_status&&startup_status();});
+        PillButton(D2D1::RectF(226,250,410,282), L"Repair startup", [this] {
+            if (on_repair_startup) on_repair_startup();
+            m_startup_ready = startup_status && startup_status();
+        }, false, m_original.auto_start);
         Section(310,162,L"Application updates");
         Toggle(355,L"Check for updates",L"Check for a new version when the app starts.",m_draft.check_updates,226,550);
         const std::wstring pending_ver=available_update_version?available_update_version():L"";
@@ -709,13 +884,15 @@ void SettingsWindow::Render(){
         Section(110,164,L"Refresh interval",L"Shorter intervals feel more responsive; longer intervals reduce background work.");
         const wchar_t* names[]={L"0.5 sec",L"0.7 sec",L"1 sec",L"2 sec",L"5 sec"};int intervals[]={500,700,1000,2000,5000};
         for(int i=0;i<5;++i)PillButton(D2D1::RectF(226.0f+i*112,184,330.0f+i*112,220),names[i],[this,i](){int values[]={500,700,1000,2000,5000};m_draft.poll_interval_ms=values[i];},m_draft.poll_interval_ms==intervals[i]);
-        Text(L"Hardware sensor reads are throttled independently to limit overhead.",226,240,550,11,false,RGBF(0x91A0B9));
+        Checkbox(226,240,L"Reduce background polling on battery",m_draft.battery_saver,550);
         Section(288,158,L"Sensor diagnostics",L"Inspect detected hardware and troubleshoot unavailable readings.");
         Button(D2D1::RectF(226,361,436,397),L"Open sensor status",[this](){if(on_sensor_status)on_sensor_status();});
-        Text(L"Startup registration and repair are in Startup & updates.",226,415,550,11,false,RGBF(0x91A0B9));
+        Button(D2D1::RectF(450,361,776,397),L"Restart as administrator for sensors",[this](){if(on_elevate_sensors)on_elevate_sensors();});
+        Button(D2D1::RectF(226,462,492,498),L"Choose network adapter",[this](){ChooseNetwork();});
+        Button(D2D1::RectF(510,462,776,498),L"Choose widget taskbar",[this](){ChooseTaskbar();});
     }else if(m_page==6){
         Section(110,126,L"Colour behaviour");
-        Toggle(149,L"Automatic value colours",L"Gradually white to yellow, orange, then red. Labels remain white.",m_draft.thermal_colors,226,550);
+        Toggle(149,L"Automatic value colours",L"Shift reading colours as activity increases. Labels follow the Windows taskbar.",m_draft.thermal_colors,226,550);
         Button(D2D1::RectF(226,198,490,226),L"Choose fixed value colour",[this](){static COLORREF palette[16]{};CHOOSECOLORW c{sizeof(c)};c.hwndOwner=m_hwnd;c.lpCustColors=palette;c.rgbResult=RGB(255,255,255);c.Flags=CC_RGBINIT|CC_FULLOPEN;if(ChooseColorW(&c)){for(uint32_t i=0;i<DISPLAY_ITEM_COUNT;++i)m_draft.custom_value_colors[static_cast<DisplayItem>(i)]=c.rgbResult;m_draft.thermal_colors=false;}});
         Button(D2D1::RectF(504,198,776,226),L"Restore automatic colours",[this](){m_draft.custom_value_colors.clear();m_draft.thermal_colors=true;});
         Section(250,264,L"Red colour thresholds",L"CPU, RAM and temperature share the notification limits in Alerts.");
@@ -729,9 +906,9 @@ void SettingsWindow::Render(){
         Stepper(518,453,L"CPU clock GHz",m_draft.frequency_color_threshold_ghz,1,10,1,258);
         Text(std::format(L"Network: yellow 150 KB/s; orange download {:.1f} / upload {:.1f} MB/s.",m_draft.download_color_threshold_mb*.20,m_draft.upload_color_threshold_mb*.25),226,490,550,10.5f,false,RGBF(0x91A0B9));
     }
-    m_renderer->DrawLine(D2D1::Point2F(206,534),D2D1::Point2F(798,534),RGBF(0x263349),1);
+    m_renderer->DrawLine(D2D1::Point2F(206,541),D2D1::Point2F(798,541),m_palette.Border(0x263349),1);
     Button(D2D1::RectF(206,550,338,581),L"Reset defaults",[this](){m_draft=Settings::GetDefaults();m_reset=true;RefreshOrder();SelectMetric(m_metric);PositionSliders();if(IsVisible()&&on_layout_preview)on_layout_preview(m_draft);});
-    if(!m_status.empty())Text(Ellipsize(m_status,400,10,false),206,525,400,10,false,RGBF(0x74BDFF));
+    if(!m_status.empty())Text(Ellipsize(m_status,400,10,false),206,522,400,10,false,RGBF(0x74BDFF));
     if(HasUnsavedChanges()){Button(D2D1::RectF(438,550,541,581),L"Discard",[this](){Discard();});}
     Button(D2D1::RectF(555,550,658,581),L"Close",[this](){Hide();});Button(D2D1::RectF(672,548,798,583),L"Apply & save",[this](){Save();},true);
     if(auto* t=m_renderer->GetTarget())t->SetTransform(D2D1::Matrix3x2F::Identity());

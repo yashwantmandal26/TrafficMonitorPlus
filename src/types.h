@@ -10,7 +10,7 @@ namespace tmp {
 // ─── Version ───────────────────────────────────────────
 constexpr int VERSION_MAJOR = 2;
 constexpr int VERSION_MINOR = 0;
-constexpr int VERSION_PATCH = 5;
+constexpr int VERSION_PATCH = 6;
 constexpr const wchar_t* APP_NAME       = L"TrafficMonitorPlus";
 constexpr const wchar_t* APP_MUTEX_NAME = L"Global\\TrafficMonitorPlus_SingleInstance";
 constexpr const wchar_t* CONFIG_FILE    = L"config.json";
@@ -61,10 +61,10 @@ struct DisplayItemConfig {
 
 inline void FilterMetricsForHardware(
     std::vector<std::pair<DisplayItem, DisplayItemConfig>>& items,
-    bool has_dedicated_gpu) {
-    if (has_dedicated_gpu) return;
-    std::erase_if(items, [](const auto& entry) {
-        return entry.first == DisplayItem::GpuUsage || entry.first == DisplayItem::GpuTemp;
+    bool has_dedicated_gpu, bool has_battery = true) {
+    std::erase_if(items, [=](const auto& entry) {
+        return (!has_battery && entry.first == DisplayItem::BatteryWattage) ||
+            (!has_dedicated_gpu && (entry.first == DisplayItem::GpuUsage || entry.first == DisplayItem::GpuTemp));
     });
 }
 
@@ -123,6 +123,7 @@ struct TelemetryData {
 
     // Battery
     double battery_wattage   = std::numeric_limits<double>::quiet_NaN(); // Positive charging, negative discharging; NaN unavailable.
+    bool   has_battery = true;       // Unknown until the first power sample
     int    battery_percent   = -1;    // -1 if no battery
 
     // Timestamp
@@ -141,6 +142,7 @@ struct ProcessInfo {
     uint64_t memory_bytes = 0;
     double   gpu_percent = 0.0;
     bool     is_system = false;
+    bool     show_in_dashboard = true;
 };
 
 // ─── Thermal Color Breakpoints ─────────────────────────
@@ -218,6 +220,7 @@ constexpr UINT IDM_AUTOSTART        = 40008;
 constexpr UINT IDM_EXIT             = 40009;
 constexpr UINT IDM_SENSOR_STATUS    = 40011;
 constexpr UINT IDM_SENSOR_ADMIN     = 40012;
+constexpr UINT IDM_RESET_WIDGET     = 40014;
 constexpr UINT IDM_DATA_USAGE       = 40013;
 
 // Display item toggle menu IDs (base + DisplayItem enum value)
