@@ -94,7 +94,7 @@ Right-click the monitor to toggle individual readings, open Settings, or exit.
 
 Preview the widget and check current readings, startup, and fullscreen behavior. Use the sidebar to adjust more options.
 
-![Settings overview showing the widget preview, daily data, CPU temperature, and quick settings](docs/screenshots/settings-overview.png)
+![Settings overview showing the widget preview, daily data, CPU temperature, and quick settings](docs/screenshots/settings-overview-clear.png)
 
 ## Build from source
 
