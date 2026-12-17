@@ -184,7 +184,7 @@ static json SettingsToJson(const Settings& s) {
     j["ram_alert_threshold"] = s.ram_alert_threshold;
     j["temp_alert_threshold"] = s.temp_alert_threshold;
     j["gpu_color_threshold"] = s.gpu_color_threshold;
-    j["download_color_threshold_mb"] = s.download_color_threshold_mb;
+    j["download_color_threshold_mbps"] = s.download_color_threshold_mbps;
     j["upload_color_threshold_mb"] = s.upload_color_threshold_mb;
     j["battery_color_threshold_w"] = s.battery_color_threshold_w;
     j["frequency_color_threshold_ghz"] = s.frequency_color_threshold_ghz;
@@ -286,7 +286,12 @@ static Settings SettingsFromJson(const json& j) {
     READ_INT(ram_alert_threshold);
     READ_INT(temp_alert_threshold);
     READ_INT(gpu_color_threshold);
-    READ_INT(download_color_threshold_mb);
+    if (j.contains("download_color_threshold_mbps") && j["download_color_threshold_mbps"].is_number_integer()) {
+        s.download_color_threshold_mbps = j["download_color_threshold_mbps"].get<int>();
+    } else if (j.contains("download_color_threshold_mb") && j["download_color_threshold_mb"].is_number_integer()) {
+        const int legacy = std::clamp(j["download_color_threshold_mb"].get<int>(), 1, 10000);
+        s.download_color_threshold_mbps = static_cast<int>(legacy * 8.388608 + 0.5);
+    }
     READ_INT(upload_color_threshold_mb);
     READ_INT(battery_color_threshold_w);
     READ_INT(frequency_color_threshold_ghz);
@@ -316,7 +321,7 @@ static Settings SettingsFromJson(const json& j) {
     s.ram_alert_threshold = std::clamp(s.ram_alert_threshold, 1, 100);
     s.temp_alert_threshold = std::clamp(s.temp_alert_threshold, 1, 150);
     s.gpu_color_threshold = std::clamp(s.gpu_color_threshold, 1, 100);
-    s.download_color_threshold_mb = std::clamp(s.download_color_threshold_mb, 1, 10000);
+    s.download_color_threshold_mbps = std::clamp(s.download_color_threshold_mbps, 1, 100000);
     s.upload_color_threshold_mb = std::clamp(s.upload_color_threshold_mb, 1, 10000);
     s.battery_color_threshold_w = std::clamp(s.battery_color_threshold_w, 1, 500);
     s.frequency_color_threshold_ghz = std::clamp(s.frequency_color_threshold_ghz, 1, 10);
@@ -484,7 +489,7 @@ bool Settings::operator==(const Settings& other) const {
     if (ram_alert_threshold != other.ram_alert_threshold) return false;
     if (temp_alert_threshold != other.temp_alert_threshold) return false;
     if (gpu_color_threshold != other.gpu_color_threshold) return false;
-    if (download_color_threshold_mb != other.download_color_threshold_mb) return false;
+    if (download_color_threshold_mbps != other.download_color_threshold_mbps) return false;
     if (upload_color_threshold_mb != other.upload_color_threshold_mb) return false;
     if (battery_color_threshold_w != other.battery_color_threshold_w) return false;
     if (frequency_color_threshold_ghz != other.frequency_color_threshold_ghz) return false;

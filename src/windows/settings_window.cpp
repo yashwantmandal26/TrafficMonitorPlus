@@ -907,11 +907,11 @@ void SettingsWindow::Render(){
         Stepper(518,321,L"GPU %",m_draft.gpu_color_threshold,1,100,5,258);
         Stepper(226,365,L"RAM %",m_draft.ram_alert_threshold,1,100,5,258);
         Stepper(518,365,L"Temperature °C",m_draft.temp_alert_threshold,1,150,5,258);
-        Stepper(226,409,L"Download MB/s",m_draft.download_color_threshold_mb,1,10000,5,258);
+        Stepper(226,409,L"Download Mbps",m_draft.download_color_threshold_mbps,1,100000,5,258);
         Stepper(518,409,L"Upload MB/s",m_draft.upload_color_threshold_mb,1,10000,5,258);
         Stepper(226,453,L"Battery watts",m_draft.battery_color_threshold_w,1,500,5,258);
         Stepper(518,453,L"CPU clock GHz",m_draft.frequency_color_threshold_ghz,1,10,1,258);
-        Text(std::format(L"Network: yellow 150 KB/s; orange download {:.1f} / upload {:.1f} MB/s.",m_draft.download_color_threshold_mb*.20,m_draft.upload_color_threshold_mb*.25),226,490,550,10.5f,false,RGBF(0x91A0B9));
+        Text(std::format(L"Network: red at download {} Mbps / upload {} MB/s.",m_draft.download_color_threshold_mbps,m_draft.upload_color_threshold_mb),226,490,550,10.5f,false,RGBF(0x91A0B9));
     }
     m_renderer->DrawLine(D2D1::Point2F(206,541),D2D1::Point2F(798,541),m_palette.Border(0x263349),1);
     Button(D2D1::RectF(206,550,338,581),L"Reset defaults",[this](){m_draft=Settings::GetDefaults();m_reset=true;RefreshOrder();SelectMetric(m_metric);PositionSliders();if(IsVisible()&&on_layout_preview)on_layout_preview(m_draft);});

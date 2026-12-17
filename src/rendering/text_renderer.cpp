@@ -107,7 +107,7 @@ std::wstring TextRenderer::FormatValue(DisplayItem item, const TelemetryData& da
 void TextRenderer::SetThresholds(const Settings& settings) {
     m_cpu_limit=settings.cpu_alert_threshold;m_ram_limit=settings.ram_alert_threshold;
     m_gpu_limit=settings.gpu_color_threshold;m_temp_limit=settings.temp_alert_threshold;
-    m_download_limit=settings.download_color_threshold_mb*1024.0*1024;m_upload_limit=settings.upload_color_threshold_mb*1024.0*1024;
+    m_download_limit=settings.download_color_threshold_mbps*1000000.0/8.0;m_upload_limit=settings.upload_color_threshold_mb*1024.0*1024;
     m_battery_limit=settings.battery_color_threshold_w;m_frequency_limit=settings.frequency_color_threshold_ghz;
 }
 float TextRenderer::GetHeatFactor(DisplayItem item, const TelemetryData& data) {
@@ -129,9 +129,9 @@ float TextRenderer::GetHeatFactor(DisplayItem item, const TelemetryData& data) {
     const bool usage = item == DisplayItem::RamUsage || item == DisplayItem::CpuUsage ||
                        item == DisplayItem::GpuUsage;
     const bool temperature = item == DisplayItem::CpuTemp || item == DisplayItem::GpuTemp;
-    const double yellow = item == DisplayItem::RamUsage ? 30.0 : 60.0;
+    const double yellow = item == DisplayItem::RamUsage ? 30.0 : temperature ? 48.0 : 60.0;
     if ((usage && limit >= 90.0) || (temperature && limit >= 85.0)) {
-        const double orange_start = limit - (temperature ? 15.0 : 10.0);
+        const double orange_start = limit - (temperature ? 20.0 : 10.0);
         const double orange_full = orange_start + 5.0;
         if (value < yellow) return 0.0f;
         if (value < yellow + 5.0) return static_cast<float>(0.25 * (value - yellow) / 5.0);
@@ -148,13 +148,18 @@ float TextRenderer::GetHeatFactor(DisplayItem item, const TelemetryData& data) {
         if (value < orange) return static_cast<float>(0.25 + 0.25 * (value - yellow) / (orange - yellow));
         return static_cast<float>(std::clamp(0.5 + 0.5 * (value - orange) / (limit - orange), 0.5, 1.0));
     }
-    if(item==DisplayItem::DownloadSpeed||item==DisplayItem::UploadSpeed){
-        const double yellow=150.0*1024;
-        const double orange=limit*(item==DisplayItem::DownloadSpeed?0.20:0.25);
-        // Preserve the useful network landmarks, interpolating between them.
-        if(value<yellow)return static_cast<float>(0.25*value/yellow);
-        if(value<orange)return static_cast<float>(0.25+0.25*(value-yellow)/(orange-yellow));
-        return static_cast<float>(std::clamp(0.5+0.5*(value-orange)/(limit-orange),0.5,1.0));
+    if (item == DisplayItem::DownloadSpeed || item == DisplayItem::UploadSpeed) {
+        const double yellow_start = (std::min)(150.0 * 1024.0, limit * 0.12);
+        const double yellow_full = (std::min)(300.0 * 1024.0, limit * 0.24);
+        const double orange_start = limit * (item == DisplayItem::UploadSpeed ? 0.2 : 0.4);
+        const double orange_full = limit * (item == DisplayItem::UploadSpeed ? 0.3 : 0.6);
+        const double red_start = limit * 0.8;
+        if (value < yellow_start) return 0.0f;
+        if (value < yellow_full) return static_cast<float>(0.25 * (value - yellow_start) / (yellow_full - yellow_start));
+        if (value < orange_start) return 0.25f;
+        if (value < orange_full) return static_cast<float>(0.25 + 0.25 * (value - orange_start) / (orange_full - orange_start));
+        if (value < red_start) return 0.5f;
+        return static_cast<float>(std::clamp(0.5 + 0.5 * (value - red_start) / (limit - red_start), 0.5, 1.0));
     }
     const double ratio=std::clamp(value/limit,0.0,1.0);
     // White at zero, yellow at half the limit, orange at three quarters,

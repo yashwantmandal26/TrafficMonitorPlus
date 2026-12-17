@@ -51,8 +51,8 @@ struct Settings {
     int ram_alert_threshold = 90;
     int temp_alert_threshold = 90;
     int gpu_color_threshold = 90;
-    int download_color_threshold_mb = 10;
-    int upload_color_threshold_mb = 4;
+    int download_color_threshold_mbps = 10;
+    int upload_color_threshold_mb = 5;
     int battery_color_threshold_w = 65;
     int frequency_color_threshold_ghz = 5;
 

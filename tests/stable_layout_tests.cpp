@@ -66,12 +66,12 @@ int main() {
         }
         // Explicit configured boundary checks, independent of live measurements.
         settings.cpu_alert_threshold=80;settings.gpu_color_threshold=80;
-        settings.temp_alert_threshold=60;settings.download_color_threshold_mb=10;
+        settings.temp_alert_threshold=60;settings.download_color_threshold_mbps=10;
         text.SetThresholds(settings);
         auto colourFor=[&](tmp::DisplayItem metric,double value) {
             auto sample=low;
             sample.cpu_usage_percent=value;sample.gpu_usage_percent=value;
-            sample.cpu_temp_celsius=sample.gpu_temp_celsius=value;sample.download_bytes_per_sec=value*1024*1024;
+            sample.cpu_temp_celsius=sample.gpu_temp_celsius=value;sample.download_bytes_per_sec=sample.upload_bytes_per_sec=value*1024*1024;
             auto prepared=text.PrepareItems(sample,{{metric,{true,0,L""}}},true);
             return prepared.front().value_color;
         };
@@ -85,7 +85,7 @@ int main() {
         }
         settings.cpu_alert_threshold=settings.ram_alert_threshold=settings.gpu_color_threshold=90;
         settings.temp_alert_threshold=80;
-        settings.download_color_threshold_mb=settings.upload_color_threshold_mb=80;
+        settings.download_color_threshold_mbps=settings.upload_color_threshold_mb=80;
         settings.battery_color_threshold_w=settings.frequency_color_threshold_ghz=80;
         text.SetThresholds(settings);
         auto spike = high;
@@ -112,9 +112,7 @@ int main() {
         }
         const std::map<tmp::DisplayItem,COLORREF> custom_values={{tmp::DisplayItem::CpuUsage,RGB(0,255,0)}};
         for(auto metric:{tmp::DisplayItem::CpuUsage,tmp::DisplayItem::GpuUsage,tmp::DisplayItem::RamUsage,
-                         tmp::DisplayItem::CpuTemp,tmp::DisplayItem::GpuTemp,
-                         tmp::DisplayItem::BatteryWattage,tmp::DisplayItem::CpuFrequency,
-                         tmp::DisplayItem::DownloadSpeed,tmp::DisplayItem::UploadSpeed}) {
+                         tmp::DisplayItem::BatteryWattage,tmp::DisplayItem::CpuFrequency}) {
             auto color=[&](double value){
                 auto sample=low;
                 sample.cpu_usage_percent=sample.gpu_usage_percent=sample.ram_usage_percent=value;
@@ -178,14 +176,14 @@ int main() {
         text.SetThresholds(settings);
         for (auto metric : {tmp::DisplayItem::CpuTemp, tmp::DisplayItem::GpuTemp}) {
             for (auto [value, expected] : std::vector<std::pair<double, D2D1_COLOR_F>>{
-                     {59, white}, {60, white}, {65, yellow}, {75, yellow},
-                     {80, orange}, {90, orange}, {95, red}, {100, red}}) {
+                     {47, white}, {48, white}, {53, yellow}, {70, yellow},
+                     {75, orange}, {90, orange}, {95, red}, {100, red}}) {
                 if (!same(colourFor(metric, value), expected)) {
                     std::cerr << "Incorrect temperature transition at " << value << "\n";
                     ++failures;
                 }
             }
-            for (double value : {62.5, 77.5, 92.5}) {
+            for (double value : {50.5, 72.5, 92.5}) {
                 if (same(colourFor(metric, value), colourFor(metric, value - 2.5)) ||
                     same(colourFor(metric, value), colourFor(metric, value + 2.5))) {
                     std::cerr << "Temperature transition must change gradually\n";
@@ -193,8 +191,28 @@ int main() {
                 }
             }
         }
+        settings.download_color_threshold_mbps = 10;
+        settings.upload_color_threshold_mb = 5;
+        text.SetThresholds(settings);
+        for (auto metric : {tmp::DisplayItem::DownloadSpeed, tmp::DisplayItem::UploadSpeed}) {
+            const double fullRed = metric == tmp::DisplayItem::DownloadSpeed
+                ? 1250000.0 / (1024.0 * 1024.0) : 5.0;
+            for (auto [value, expected] : std::vector<std::pair<double, D2D1_COLOR_F>>{
+                     {0, white}, {fullRed * 0.4, metric == tmp::DisplayItem::DownloadSpeed ? yellow : orange},
+                     {fullRed * 0.6, orange}, {fullRed * 0.8, orange}, {fullRed, red}}) {
+                if (!same(colourFor(metric, value), expected)) {
+                    std::cerr << "Incorrect network transition at " << value << "\n";
+                    ++failures;
+                }
+            }
+            if (same(colourFor(metric, fullRed * 0.9), orange) ||
+                same(colourFor(metric, fullRed * 0.9), red)) {
+                std::cerr << "Network red transition must change gradually\n";
+                ++failures;
+            }
+        }
         settings.cpu_alert_threshold=80;settings.gpu_color_threshold=80;
-        settings.temp_alert_threshold=60;settings.download_color_threshold_mb=10;
+        settings.temp_alert_threshold=60;settings.download_color_threshold_mbps=10;
         text.SetThresholds(settings);
         if(same(colourFor(tmp::DisplayItem::CpuUsage,39),theme.GetThermalColor(0)) ||
            !same(colourFor(tmp::DisplayItem::CpuUsage,60),theme.GetThermalColor(.25f)) ||
