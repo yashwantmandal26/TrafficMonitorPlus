@@ -71,7 +71,7 @@ int main() {
         auto colourFor=[&](tmp::DisplayItem metric,double value) {
             auto sample=low;
             sample.cpu_usage_percent=value;sample.gpu_usage_percent=value;
-            sample.cpu_temp_celsius=value;sample.download_bytes_per_sec=value*1024*1024;
+            sample.cpu_temp_celsius=sample.gpu_temp_celsius=value;sample.download_bytes_per_sec=value*1024*1024;
             auto prepared=text.PrepareItems(sample,{{metric,{true,0,L""}}},true);
             return prepared.front().value_color;
         };
@@ -172,6 +172,25 @@ int main() {
                     std::cerr<<"Discontinuous colour at boundary\n";++failures;
                 }
                 start=end;
+            }
+        }
+        settings.temp_alert_threshold = 90;
+        text.SetThresholds(settings);
+        for (auto metric : {tmp::DisplayItem::CpuTemp, tmp::DisplayItem::GpuTemp}) {
+            for (auto [value, expected] : std::vector<std::pair<double, D2D1_COLOR_F>>{
+                     {59, white}, {60, white}, {65, yellow}, {75, yellow},
+                     {80, orange}, {90, orange}, {95, red}, {100, red}}) {
+                if (!same(colourFor(metric, value), expected)) {
+                    std::cerr << "Incorrect temperature transition at " << value << "\n";
+                    ++failures;
+                }
+            }
+            for (double value : {62.5, 77.5, 92.5}) {
+                if (same(colourFor(metric, value), colourFor(metric, value - 2.5)) ||
+                    same(colourFor(metric, value), colourFor(metric, value + 2.5))) {
+                    std::cerr << "Temperature transition must change gradually\n";
+                    ++failures;
+                }
             }
         }
         settings.cpu_alert_threshold=80;settings.gpu_color_threshold=80;
