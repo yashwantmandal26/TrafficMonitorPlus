@@ -93,6 +93,7 @@ std::vector<ProcessInfo> ProcessMonitor::SampleProcesses() {
                 FILETIME created{}, exited{}, kernel{}, user{};
                 bool has_cpu_sample = false;
                 if (GetProcessTimes(handle, &created, &exited, &kernel, &user)) {
+                    process.created = FileTimeToUInt64(created);
                     const auto now = std::chrono::steady_clock::now();
                     const auto previous = m_history.find(process.pid);
                     if (previous != m_history.end() && CompareFileTime(&previous->second.created, &created) == 0) {

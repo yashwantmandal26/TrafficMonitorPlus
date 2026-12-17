@@ -24,12 +24,12 @@ public:
     D2D1_COLOR_F MutedText() const { if (m_high_contrast) return SystemColor(COLOR_WINDOWTEXT); return Color(0xA8B5C8, 0x675748); }
     D2D1_COLOR_F Field() const { if (m_high_contrast) return SystemColor(COLOR_WINDOW); return Color(0x161C27, 0xFFFAF4); }
 
-    void DrawBackground(D2DRenderer& renderer, D2D1_RECT_F rect) const {
+    void DrawBackground(D2DRenderer& renderer, D2D1_RECT_F rect, float radius = 0) const {
         if (m_high_contrast) {
-            renderer.FillRoundedRect(rect, 0, Background());
+            renderer.FillRoundedRect(rect, radius, Background());
             return;
         }
-        renderer.FillGradientRoundedRect(rect, 0, Background(), Color(0x0F131B, 0xFCEBD9));
+        renderer.FillGradientRoundedRect(rect, radius, Background(), Color(0x0F131B, 0xFCEBD9));
     }
 
     void DrawRail(D2DRenderer& renderer, D2D1_RECT_F rect, float radius) const {

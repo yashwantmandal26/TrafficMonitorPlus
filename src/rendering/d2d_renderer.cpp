@@ -62,7 +62,7 @@ bool D2DRenderer::CreateDeviceResources() {
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
 
     HRESULT hr;
-    if(m_surface==Surface::BufferedLayered){
+    if(m_surface!=Surface::Window){
         // Draw offscreen. Only EndDraw publishes a complete frame;
         // clearing/rebinding/recovering the renderer never clears the desktop.
         rtProps.type=D2D1_RENDER_TARGET_TYPE_SOFTWARE;
@@ -184,7 +184,7 @@ void D2DRenderer::Resize(UINT width, UINT height) {
     if (m_renderTarget) {
         UINT dpi = GetDpiForWindow(m_hwnd);
         m_renderTarget->SetDpi(static_cast<float>(dpi ? dpi : 96), static_cast<float>(dpi ? dpi : 96));
-        if(m_surface==Surface::BufferedLayered){
+        if(m_surface!=Surface::Window){
             if(!ResizeLayeredBuffer(width,height))DiscardDeviceResources();
         }else{
             const auto size=m_windowTarget->GetPixelSize();
@@ -217,13 +217,21 @@ HRESULT D2DRenderer::EndDraw() {
         DiscardDeviceResources();
         return hr;
     }
-    if(SUCCEEDED(hr)&&m_surface==Surface::BufferedLayered){
+    if(m_surface!=Surface::Window){
         RECT client{};
         if(!GetClientRect(m_hwnd,&client))return HRESULT_FROM_WIN32(GetLastError());
         // A layout update may resize the HWND during measurement. Keep its last
         // complete frame until a paint for the new size; never resize it backwards.
         if(client.right!=static_cast<LONG>(m_frameWidth)||client.bottom!=static_cast<LONG>(m_frameHeight)){
             InvalidateRect(m_hwnd,nullptr,FALSE);return S_FALSE;
+        }
+        if (m_surface == Surface::AlphaLayered) {
+            POINT origin{};
+            SIZE size{client.right, client.bottom};
+            BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+            GdiFlush();
+            return UpdateLayeredWindow(m_hwnd, nullptr, nullptr, &size, m_frameDC, &origin,
+                                       0, &blend, ULW_ALPHA) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
         }
         HDC window_dc=GetDC(m_hwnd);
         if(!window_dc)return HRESULT_FROM_WIN32(GetLastError());

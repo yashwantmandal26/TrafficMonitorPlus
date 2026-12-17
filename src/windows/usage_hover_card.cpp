@@ -9,6 +9,17 @@ namespace tmp {
 
 namespace {
 constexpr const wchar_t* kUsageHoverClassName = L"TrafficMonitorPlusUsageHover";
+
+const wchar_t* MetricTitle(DisplayItem metric) {
+    switch (metric) {
+        case DisplayItem::CpuTemp: return L"CPU temperature";
+        case DisplayItem::GpuTemp: return L"GPU temperature";
+        case DisplayItem::CpuUsage: return L"Top CPU processes";
+        case DisplayItem::GpuUsage: return L"Top GPU processes";
+        case DisplayItem::RamUsage: return L"Top RAM processes";
+        default: return L"Daily data usage";
+    }
+}
 } // namespace
 
 UsageHoverCard::~UsageHoverCard() {
@@ -41,7 +52,7 @@ bool UsageHoverCard::Init(HINSTANCE hInstance) {
     }
 
     m_hwnd = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT | WS_EX_LAYERED,
         kUsageHoverClassName,
         L"TrafficMonitorPlus Usage",
         WS_POPUP,
@@ -50,11 +61,13 @@ bool UsageHoverCard::Init(HINSTANCE hInstance) {
     );
     if (!m_hwnd) return false;
 
-    DWORD corner = 2; // DWMWCP_ROUND
-    DwmSetWindowAttribute(m_hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corner, sizeof(corner));
-
     m_renderer = std::make_unique<D2DRenderer>();
-    if (!m_renderer->Init(m_hwnd)) return false;
+    if (!m_renderer->Init(m_hwnd, D2DRenderer::Surface::AlphaLayered)) {
+        m_renderer.reset();
+        DestroyWindow(m_hwnd);
+        m_hwnd = nullptr;
+        return false;
+    }
     m_renderer->SetFont(L"Segoe UI", 12.0f, false);
     return true;
 }
@@ -62,11 +75,14 @@ bool UsageHoverCard::Init(HINSTANCE hInstance) {
 void UsageHoverCard::ShowAt(POINT anchor_screen, bool above_anchor, DisplayItem metric) {
     if (!m_hwnd) return;
     m_metric = metric;
+    SetWindowTextW(m_hwnd, MetricTitle(metric));
     Reposition(anchor_screen, above_anchor);
-    if (!IsVisible()) {
-        ShowWindow(m_hwnd, SW_SHOWNA);
+    // Commit the layered bitmap before exposing the popup to the compositor.
+    if (!Render() && !Render()) {
+        Hide();
+        return;
     }
-    InvalidateRect(m_hwnd, nullptr, FALSE);
+    if (!IsVisible()) ShowWindow(m_hwnd, SW_SHOWNA);
 }
 
 void UsageHoverCard::Hide() {
@@ -83,7 +99,7 @@ void UsageHoverCard::UpdateUsage(const std::wstring& date, const UsageTotal& tod
     if (m_date == date && m_today.download == today.download && m_today.upload == today.upload) return;
     m_date = date;
     m_today = today;
-    if (IsVisible() && m_metric == DisplayItem::_Count) {
+    if (IsVisible() && m_metric == DisplayItem::DownloadSpeed) {
         InvalidateRect(m_hwnd, nullptr, FALSE);
     }
 }
@@ -91,7 +107,19 @@ void UsageHoverCard::UpdateUsage(const std::wstring& date, const UsageTotal& tod
 void UsageHoverCard::UpdateProcesses(std::vector<HoverProcessRow> rows) {
     if (m_process_rows == rows) return;
     m_process_rows = std::move(rows);
-    if (IsVisible() && m_metric != DisplayItem::_Count) InvalidateRect(m_hwnd, nullptr, FALSE);
+    if (IsVisible() && (m_metric == DisplayItem::CpuUsage || m_metric == DisplayItem::GpuUsage ||
+                        m_metric == DisplayItem::RamUsage)) InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void UsageHoverCard::UpdateTemperature(double latest, const TemperatureSummary& summary) {
+    const double displayed = EffectiveTemperature(latest, summary);
+    std::array readings{FormatTemperature(displayed), FormatTemperature(latest),
+                        FormatTemperature(displayed < 0 ? -1.0 : summary.peak_celsius)};
+    if (readings == m_temperatures) return;
+    m_temperatures = std::move(readings);
+    if (IsVisible() && (m_metric == DisplayItem::CpuTemp || m_metric == DisplayItem::GpuTemp)) {
+        InvalidateRect(m_hwnd, nullptr, FALSE);
+    }
 }
 
 LRESULT CALLBACK UsageHoverCard::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -159,21 +187,16 @@ void UsageHoverCard::Reposition(POINT anchor_screen, bool above_anchor) {
     SetWindowPos(m_hwnd, HWND_TOPMOST, x, y, scaled_w, scaled_h, SWP_NOACTIVATE);
 }
 
-void UsageHoverCard::Render() {
-    if (!m_renderer || !m_hwnd) return;
+bool UsageHoverCard::Render() {
+    if (!m_renderer || !m_hwnd) return false;
     RECT client{};
     GetClientRect(m_hwnd, &client);
-    if (client.right <= 0 || client.bottom <= 0) return;
+    if (client.right <= 0 || client.bottom <= 0) return false;
 
     m_renderer->Resize(static_cast<UINT>(client.right), static_cast<UINT>(client.bottom));
     m_palette.RefreshContrast();
-    if (!m_renderer->BeginDraw(m_palette.Background())) return;
-
+    if (!m_renderer->BeginDraw()) return false;
     auto* target = m_renderer->GetTarget();
-    if (!target) {
-        m_renderer->EndDraw();
-        return;
-    }
 
     float dx = 96.0f, dy = 96.0f;
     target->GetDpi(&dx, &dy);
@@ -191,7 +214,7 @@ void UsageHoverCard::Render() {
 
     const float W = static_cast<float>(kLogicalWidth);
     const float H = static_cast<float>(kLogicalHeight);
-    m_palette.DrawBackground(*m_renderer, D2D1::RectF(0, 0, W, H));
+    m_palette.DrawBackground(*m_renderer, D2D1::RectF(0, 0, W, H), 10.0f);
 
     auto draw_text = [&](const std::wstring& value, float x, float y, float width, float size, D2D1_COLOR_F color, bool bold) {
         m_renderer->SetFont(L"Segoe UI", size, bold);
@@ -205,10 +228,18 @@ void UsageHoverCard::Render() {
 
     m_palette.DrawCard(*m_renderer, D2D1::RectF(10.0f, 32.0f, W - 10.0f, H - 10.0f), 8);
 
-    if (m_metric != DisplayItem::_Count) {
-        const wchar_t* title = m_metric == DisplayItem::RamUsage ? L"Top RAM processes" :
-                               m_metric == DisplayItem::GpuUsage ? L"Top GPU processes" : L"Top CPU processes";
-        draw_text(title, 12.0f, 9.0f, W - 24.0f, 11.5f, ink, true);
+    if (m_metric == DisplayItem::CpuTemp || m_metric == DisplayItem::GpuTemp) {
+        draw_text(MetricTitle(m_metric), 12.0f, 9.0f, W - 24.0f, 11.5f, ink, true);
+        constexpr const wchar_t* labels[] = {L"Taskbar reading", L"Latest sample", L"30-second peak"};
+        for (size_t i = 0; i < m_temperatures.size(); ++i) {
+            const float y = 38.0f + static_cast<float>(i) * 21.0f;
+            draw_text(labels[i], 20.0f, y, 120.0f, 11.5f, ink, false);
+            const auto& reading = m_temperatures[i];
+            draw_right(reading == L"--" || reading.empty() ? L"Unavailable" : reading,
+                       W - 20.0f, y, 11.5f, i == 0 ? m_palette.Accent() : ink, true);
+        }
+    } else if (m_metric != DisplayItem::DownloadSpeed) {
+        draw_text(MetricTitle(m_metric), 12.0f, 9.0f, W - 24.0f, 11.5f, ink, true);
         if (m_process_rows.empty()) {
             draw_text(L"No measured process activity", 20.0f, 59.0f, W - 40.0f, 11.5f, muted, false);
         }
@@ -256,7 +287,7 @@ void UsageHoverCard::Render() {
     m_renderer->DrawRoundedRect(D2D1::RectF(0.5f, 0.5f, W - 0.5f, H - 0.5f), 10.0f, border, 1.0f);
 
     target->SetTransform(D2D1::Matrix3x2F::Identity());
-    m_renderer->EndDraw();
+    return m_renderer->EndDraw() == S_OK;
 }
 
 } // namespace tmp

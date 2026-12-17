@@ -9,6 +9,10 @@
 
 namespace tmp {
 
+static bool IsProcessHoverMetric(DisplayItem metric) {
+    return metric == DisplayItem::CpuUsage || metric == DisplayItem::RamUsage || metric == DisplayItem::GpuUsage;
+}
+
 static std::wstring UsageTooltip(const WindowsUsageSnapshot& snapshot,const UsageTotal& fallback,const std::wstring& date){
     const bool use_native=PreferWindowsUsage(snapshot.has_today&&snapshot.query_date==date,snapshot.today,fallback);
     const auto total=use_native?snapshot.today:fallback;
@@ -575,7 +579,7 @@ LRESULT CALLBACK App::MessageWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM 
                 if (!app.m_shutting_down.load() && app.m_hover_pending && app.m_usage_hover_card &&
                     !app.m_menu_open && !(app.m_flyout && app.m_flyout->IsVisible())) {
                     app.m_hover_pending = false;
-                    if (app.m_hover_metric != DisplayItem::_Count) {
+                    if (IsProcessHoverMetric(app.m_hover_metric)) {
                         if (app.m_process_monitor) app.m_process_monitor->Poll();
                         app.UpdateTaskbarHoverProcesses();
                     } else if (app.m_telemetry) {
@@ -910,7 +914,7 @@ void App::OnTimer() {
     if(m_live_network){m_live_network->Poll();if(m_flyout)m_flyout->UpdateLiveNetwork(m_live_network->Snapshot());}
     if (m_process_monitor) {
         const auto now_proc = std::chrono::steady_clock::now();
-        const bool process_hover = m_hover_metric != DisplayItem::_Count &&
+        const bool process_hover = IsProcessHoverMetric(m_hover_metric) &&
             m_usage_hover_card && m_usage_hover_card->IsVisible();
         const bool request_sample = process_hover || (m_flyout && m_flyout->IsVisible()) ||
             now_proc - m_last_bg_process_poll >= std::chrono::seconds(m_power_saving ? 30 : 10);
@@ -977,7 +981,7 @@ void App::OnTimer() {
     }
 }
 
-void App::UpdateTaskbarTooltip(const TelemetryData&) {
+void App::UpdateTaskbarTooltip(const TelemetryData& data) {
     if (!m_taskbar || !m_settings) return;
     const auto date = UsageHistory::LocalDate();
     const auto date_w = Utf8ToWide(date);
@@ -988,6 +992,11 @@ void App::UpdateTaskbarTooltip(const TelemetryData&) {
     if (m_usage_hover_card) {
         const bool use_native = PreferWindowsUsage(snap.has_today && snap.query_date == date_w, snap.today, fallback);
         m_usage_hover_card->UpdateUsage(date_w, use_native ? snap.today : fallback);
+        if (m_hover_metric == DisplayItem::CpuTemp) {
+            m_usage_hover_card->UpdateTemperature(data.cpu_temp_celsius, data.cpu_temperature_summary);
+        } else if (m_hover_metric == DisplayItem::GpuTemp) {
+            m_usage_hover_card->UpdateTemperature(data.gpu_temp_celsius, data.gpu_temperature_summary);
+        }
     }
 }
 
@@ -1153,8 +1162,11 @@ void App::HandleTaskbarHoverMove(POINT client_px) {
     const float scale = (std::max)(0.5f, DpiHelper::GetScaleFactor(taskbar));
     const auto hit = TextRenderer::HitTest(m_taskbar_hit_items, client_px.x / scale, client_px.y / scale);
     auto metric = hit ? hit->item : DisplayItem::_Count;
-    if (metric != DisplayItem::CpuUsage && metric != DisplayItem::RamUsage && metric != DisplayItem::GpuUsage) {
-        metric = DisplayItem::_Count;
+    if (metric == DisplayItem::UploadSpeed) metric = DisplayItem::DownloadSpeed;
+    if (metric != DisplayItem::DownloadSpeed && metric != DisplayItem::CpuTemp &&
+        metric != DisplayItem::GpuTemp && !IsProcessHoverMetric(metric)) {
+        HandleTaskbarHoverLeave();
+        return;
     }
     if (metric != m_hover_metric) {
         HandleTaskbarHoverLeave();

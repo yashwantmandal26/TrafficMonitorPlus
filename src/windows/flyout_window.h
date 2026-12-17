@@ -91,6 +91,11 @@ private:
     D2D1_RECT_F ScrollThumb() const;
     void DragScrollbar(float y);
     void PrepareNetworkClose(const std::wstring& id);
+    void PrepareClose(KillTarget target);
+    void StartClose();
+    void AcceptCloseResult();
+    void NotifyClosed(const KillTarget& target);
+    void FilterClosedNetworkProcesses();
     void OnLButtonUp(int x, int y);
     float CanvasScale() const;
     int ControlAt(float x, float y) const;
@@ -120,9 +125,16 @@ private:
     // Confirmation dialog state for powerful 'x' kill
     bool m_confirm_active = false;
     KillTarget m_pending_kill{};
-    std::vector<KillTarget> m_pending_targets, m_service_options;
+    std::vector<KillTarget> m_service_options;
     bool m_service_picker = false;
     int m_service_page = 0;
+    struct CloseResult {
+        std::wstring message;
+        std::vector<KillTarget> closed;
+    };
+    static void CloseApp(const KillTarget& target, CloseResult& result);
+    std::future<CloseResult> m_close_worker;
+    std::map<std::pair<DWORD, uint64_t>, std::chrono::steady_clock::time_point> m_recently_closed;
 
     std::unique_ptr<D2DRenderer> m_renderer;
     WindowPalette m_palette;

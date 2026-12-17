@@ -9,7 +9,7 @@ class D2DRenderer {
 public:
     D2DRenderer() = default;
     ~D2DRenderer();
-    enum class Surface { Window, BufferedLayered };
+    enum class Surface { Window, BufferedLayered, AlphaLayered };
 
     // Non-copyable, non-movable (COM pointers are tied to this instance)
     D2DRenderer(const D2DRenderer&) = delete;

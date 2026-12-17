@@ -870,7 +870,14 @@ void SettingsWindow::Render(){
         const std::wstring upd_btn=updating?L"Downloading update...":(!pending_ver.empty()?L"Update now ("+pending_ver+L")":L"Check for updates");
         Button(D2D1::RectF(226,426,466,458),upd_btn,[this](){if(on_check_or_install_update)on_check_or_install_update();},!pending_ver.empty());
         Text(!pending_ver.empty()?L"A new release is ready to install directly.":L"Sensor refresh frequency is in Performance & sensors.",480,434,300,11,false,!pending_ver.empty()?RGBF(0x74BDFF):RGBF(0x91A0B9));
-        Text(std::format(L"TrafficMonitorPlus v{}.{}.{}  \u00B7  Copyright \u00A9 2026 Yashwant Mandal",VERSION_MAJOR,VERSION_MINOR,VERSION_PATCH),226,490,550,11,false,RGBF(0xA6C2FF));
+        Section(474,46,L"About");
+        Text(std::format(L"Developed and maintained by {}", APP_DEVELOPER),290,482,330,12,true);
+        Text(std::format(L"{} v{}.{}.{}  \u00B7  Copyright \u00A9 2026 {}", APP_NAME,
+                         VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH, APP_DEVELOPER),
+             290,500,350,10.5f,false,RGBF(0xA6C2FF));
+        PillButton(D2D1::RectF(645,484,780,511),L"Official repository",[this]{
+            ShellExecuteW(m_hwnd,L"open",APP_REPOSITORY,nullptr,nullptr,SW_SHOWNORMAL);
+        });
     }else if(m_page==7){
         Section(110,108,L"Notifications");
         Toggle(154,L"Usage alerts",L"Notify when CPU, memory or temperature stays high.",m_draft.notifications_enabled,226,550);

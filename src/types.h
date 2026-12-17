@@ -12,6 +12,8 @@ constexpr int VERSION_MAJOR = 2;
 constexpr int VERSION_MINOR = 0;
 constexpr int VERSION_PATCH = 6;
 constexpr const wchar_t* APP_NAME       = L"TrafficMonitorPlus";
+constexpr const wchar_t* APP_DEVELOPER  = L"Yashwant Mandal";
+constexpr const wchar_t* APP_REPOSITORY = L"https://github.com/yashwantmandal26/TrafficMonitorPlus";
 constexpr const wchar_t* APP_MUTEX_NAME = L"Global\\TrafficMonitorPlus_SingleInstance";
 constexpr const wchar_t* CONFIG_FILE    = L"config.json";
 
@@ -143,6 +145,7 @@ struct ProcessInfo {
     double   gpu_percent = 0.0;
     bool     is_system = false;
     bool     show_in_dashboard = true;
+    uint64_t created = 0;
 };
 
 // ─── Thermal Color Breakpoints ─────────────────────────

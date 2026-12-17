@@ -6,11 +6,14 @@
 #include "utils/string_utils.h"
 #include "rendering/dpi_helper.h"
 #include <winsvc.h>
+#include <thread>
+#include <type_traits>
 
 namespace tmp {
 
 static constexpr const wchar_t* kFlyoutClassName = L"TrafficMonitorPlusFlyout";
 static constexpr UINT kStorageReady = WM_APP + 72;
+static constexpr UINT kCloseReady = WM_APP + 73;
 static constexpr int kOverviewTop = 198;
 static constexpr int kProcessesTop = 236;
 static constexpr int kStorageTop = 222;
@@ -21,66 +24,350 @@ static constexpr int kDriveRowStep = 76;
 static constexpr int kNetworkBottom = 548;
 static constexpr int kSystemGroupHeight = 154;
 
-static bool MatchesNetworkProcess(HANDLE process, const std::wstring& path, uint64_t created) {
-    wchar_t actual[32768]{};DWORD size=_countof(actual);
-    FILETIME birth{},exit{},kernel{},user{};
-    return process && created && QueryFullProcessImageNameW(process,0,actual,&size) &&
-        _wcsicmp(actual,path.c_str())==0 && GetProcessTimes(process,&birth,&exit,&kernel,&user) &&
-        ((uint64_t(birth.dwHighDateTime)<<32)|birth.dwLowDateTime)==created;
+namespace {
+
+using ProcessHandle = std::unique_ptr<void, decltype(&CloseHandle)>;
+using ServiceHandle = std::unique_ptr<std::remove_pointer_t<SC_HANDLE>, decltype(&CloseServiceHandle)>;
+
+bool ReadProcessIdentity(HANDLE process, std::wstring& path, uint64_t& created) {
+    wchar_t image[32768];
+    DWORD length = _countof(image);
+    FILETIME birth{}, exit{}, kernel{}, user{};
+    if (!process || !QueryFullProcessImageNameW(process, 0, image, &length) ||
+        !GetProcessTimes(process, &birth, &exit, &kernel, &user)) return false;
+    path.assign(image, length);
+    created = (uint64_t(birth.dwHighDateTime) << 32) | birth.dwLowDateTime;
+    return true;
 }
 
+bool MatchesProcess(HANDLE process, const KillTarget& target) {
+    std::wstring path;
+    uint64_t created = 0;
+    return target.created && ReadProcessIdentity(process, path, created) &&
+        created == target.created && EqualsIgnoreCase(path, target.executable_path);
+}
+
+bool IsProtectedProcess(HANDLE process, const KillTarget& target) {
+    BOOL critical = FALSE;
+    return target.is_critical || target.pid <= 4 || target.pid == GetCurrentProcessId() ||
+        IsSystemCriticalProcess(target.name, target.executable_path) ||
+        !IsProcessCritical(process, &critical) || critical;
+}
+
+std::vector<BYTE> ReadProcessUser(HANDLE process) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token)) return {};
+    ProcessHandle handle(token, CloseHandle);
+    DWORD size = 0;
+    GetTokenInformation(handle.get(), TokenUser, nullptr, 0, &size);
+    if (!size) return {};
+    std::vector<BYTE> user(size);
+    if (!GetTokenInformation(handle.get(), TokenUser, user.data(), size, &size)) return {};
+    return user;
+}
+
+bool SameUser(const std::vector<BYTE>& a, const std::vector<BYTE>& b) {
+    return !a.empty() && !b.empty() && EqualSid(
+        reinterpret_cast<const TOKEN_USER*>(a.data())->User.Sid,
+        reinterpret_cast<const TOKEN_USER*>(b.data())->User.Sid);
+}
+
+bool IsCurrentUserProcess(HANDLE process, DWORD pid) {
+    DWORD session = 0, monitor_session = 0;
+    return ProcessIdToSessionId(pid, &session) && ProcessIdToSessionId(GetCurrentProcessId(), &monitor_session) &&
+        session == monitor_session && SameUser(ReadProcessUser(process), ReadProcessUser(GetCurrentProcess()));
+}
+
+struct RunningService {
+    DWORD pid;
+    std::wstring name;
+    std::wstring display_name;
+};
+
+std::optional<std::vector<RunningService>> RunningServices() {
+    ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_ENUMERATE_SERVICE), CloseServiceHandle);
+    if (!manager) return std::nullopt;
+
+    std::vector<RunningService> services;
+    std::vector<BYTE> buffer(256 * 1024);
+    DWORD resume = 0;
+    for (;;) {
+        const DWORD previous = resume;
+        DWORD needed = 0, count = 0;
+        const BOOL complete = EnumServicesStatusExW(manager.get(), SC_ENUM_PROCESS_INFO, SERVICE_WIN32,
+            SERVICE_ACTIVE, buffer.data(), DWORD(buffer.size()), &needed, &count, &resume, nullptr);
+        if (!complete && (GetLastError() != ERROR_MORE_DATA || !count || resume == previous)) return std::nullopt;
+        const auto* rows = reinterpret_cast<const ENUM_SERVICE_STATUS_PROCESSW*>(buffer.data());
+        for (DWORD i = 0; i < count; ++i) {
+            services.push_back({rows[i].ServiceStatusProcess.dwProcessId, rows[i].lpServiceName, rows[i].lpDisplayName});
+        }
+        if (complete) return services;
+    }
+}
+
+bool IsProtectedService(const KillTarget& target) {
+    // Protect Windows-owned hosts, including per-user instances of built-in services.
+    wchar_t windows[MAX_PATH];
+    const UINT length = GetSystemWindowsDirectoryW(windows, _countof(windows));
+    if (!length || length >= _countof(windows)) return true;
+    const auto directory = std::wstring(windows, length) + L"\\";
+    return EqualsIgnoreCase(std::wstring_view(target.executable_path).substr(0, directory.size()), directory) ||
+        IsSystemCriticalProcess(target.name, target.executable_path);
+}
+
+constexpr const wchar_t* kProtectedItem = L"Protected Windows item. Closing is blocked.";
+
+ProcessHandle RequestProcessClose(const KillTarget& target, std::wstring& message) {
+    const auto unavailable = [] { return ProcessHandle(nullptr, CloseHandle); };
+    if (target.pid <= 4 || target.pid == GetCurrentProcessId() || target.is_critical ||
+        IsSystemCriticalProcess(target.name, target.executable_path)) {
+        message = kProtectedItem;
+        return unavailable();
+    }
+    ProcessHandle process(OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
+        FALSE, target.pid), CloseHandle);
+    if (!process) {
+        const DWORD error = GetLastError();
+        if (error == ERROR_INVALID_PARAMETER) return unavailable(); // The process disappeared after the snapshot.
+        message = error == ERROR_ACCESS_DENIED ? L"Access denied. Try running as administrator." :
+            std::format(L"Could not open the process (Windows error {}).", error);
+        return unavailable();
+    }
+    if (!MatchesProcess(process.get(), target)) {
+        // Skip reused PIDs and let the next snapshot verify any replacement.
+        return unavailable();
+    }
+    if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0) return unavailable();
+    if (IsProtectedProcess(process.get(), target)) {
+        message = kProtectedItem;
+        return unavailable();
+    }
+    if (!IsCurrentUserProcess(process.get(), target.pid)) {
+        message = L"Could not verify the app belongs to this user and session.";
+        return unavailable();
+    }
+    if (!TerminateProcess(process.get(), 1)) {
+        const DWORD error = GetLastError();
+        if (WaitForSingleObject(process.get(), 0) == WAIT_OBJECT_0) return unavailable();
+        message = std::format(L"Force close failed (Windows error {}).", error);
+        return unavailable();
+    }
+    return process;
+}
+
+bool CloseProcessTarget(const KillTarget& target, std::wstring& message) {
+    const auto process = RequestProcessClose(target, message);
+    if (!process) return false;
+    if (WaitForSingleObject(process.get(), 5000) != WAIT_OBJECT_0) {
+        message = L"A process is still shutting down.";
+        return false;
+    }
+    message = L"Closed " + target.display_name;
+    return true;
+}
+
+bool StopServiceTarget(const KillTarget& target, std::wstring& message) {
+    auto fail = [&](std::wstring reason) { message = std::move(reason); return false; };
+    if (target.service_name.empty() || !target.created || target.executable_path.empty())
+        return fail(L"No verified service identity is available.");
+    if (target.is_critical || IsProtectedService(target)) return fail(kProtectedItem);
+
+    ServiceHandle manager(OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT), CloseServiceHandle);
+    if (!manager) return fail(L"Unable to access Service Manager.");
+    ServiceHandle service(OpenServiceW(manager.get(), target.service_name.c_str(),
+        SERVICE_STOP | SERVICE_QUERY_STATUS | SERVICE_QUERY_CONFIG), CloseServiceHandle);
+    if (!service) return fail(L"Service unavailable or access denied. Try running as administrator.");
+
+    SERVICE_STATUS_PROCESS status{};
+    DWORD bytes = 0;
+    const auto query = [&] {
+        return QueryServiceStatusEx(service.get(), SC_STATUS_PROCESS_INFO,
+            reinterpret_cast<BYTE*>(&status), sizeof(status), &bytes) != FALSE;
+    };
+    QueryServiceConfigW(service.get(), nullptr, 0, &bytes);
+    if (GetLastError() != ERROR_INSUFFICIENT_BUFFER || !bytes)
+        return fail(L"Could not verify that this service is safe to stop.");
+    std::vector<BYTE> config_buffer(bytes);
+    auto* config = reinterpret_cast<QUERY_SERVICE_CONFIGW*>(config_buffer.data());
+    if (!QueryServiceConfigW(service.get(), config, DWORD(config_buffer.size()), &bytes))
+        return fail(L"Could not verify that this service is safe to stop.");
+    if (config->dwStartType <= SERVICE_SYSTEM_START || config->dwErrorControl >= SERVICE_ERROR_SEVERE)
+        return fail(kProtectedItem);
+
+    SERVICE_LAUNCH_PROTECTED_INFO protection{};
+    if (!QueryServiceConfig2W(service.get(), SERVICE_CONFIG_LAUNCH_PROTECTED,
+        reinterpret_cast<BYTE*>(&protection), sizeof(protection), &bytes) ||
+        protection.dwLaunchProtected != SERVICE_LAUNCH_PROTECTED_NONE)
+        return fail(kProtectedItem);
+
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::seconds(8);
+    std::optional<Clock::time_point> stopped_since;
+    DWORD requested_pid = 0;
+    uint64_t requested_creation = 0;
+    int requests = 0;
+    bool observed_stop = false;
+    for (; Clock::now() < deadline; std::this_thread::sleep_for(std::chrono::milliseconds(100))) {
+        if (!query()) return fail(L"Could not verify that the service stopped.");
+        if (status.dwCurrentState == SERVICE_STOPPED) {
+            observed_stop = true;
+            if (!stopped_since) stopped_since = Clock::now();
+            if (Clock::now() - *stopped_since >= std::chrono::milliseconds(750)) {
+                message = L"Stopped " + target.display_name;
+                return true;
+            }
+            continue;
+        }
+        stopped_since.reset();
+        if (status.dwCurrentState == SERVICE_STOP_PENDING) observed_stop = true;
+        // SCM does not guarantee the PID while a service is entering or leaving the running state.
+        if (status.dwCurrentState != SERVICE_RUNNING && status.dwCurrentState != SERVICE_PAUSED) continue;
+
+        ProcessHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, status.dwProcessId), CloseHandle);
+        auto active = target;
+        active.pid = status.dwProcessId;
+        if (!ReadProcessIdentity(process.get(), active.executable_path, active.created) ||
+            !EqualsIgnoreCase(active.executable_path, target.executable_path) ||
+            (!requests && !observed_stop && (active.pid != target.pid || active.created != target.created))) {
+            return fail(L"Service identity changed. Refresh and try again.");
+        }
+        if (IsProtectedProcess(process.get(), active)) return fail(kProtectedItem);
+        if (!observed_stop && active.pid == requested_pid && active.created == requested_creation) continue;
+        if (requests == 2) return fail(L"The service keeps restarting.");
+        if (!(status.dwControlsAccepted & SERVICE_ACCEPT_STOP)) return fail(L"Windows does not allow this service to stop.");
+
+        SERVICE_STATUS response{};
+        if (!query()) return fail(L"Could not recheck the service before stopping it.");
+        if (status.dwProcessId != active.pid ||
+            (status.dwCurrentState != SERVICE_RUNNING && status.dwCurrentState != SERVICE_PAUSED)) continue;
+        if (!ControlService(service.get(), SERVICE_CONTROL_STOP, &response)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_DEPENDENT_SERVICES_RUNNING) return fail(L"Other running services depend on this service.");
+            if (error == ERROR_SERVICE_NOT_ACTIVE || error == ERROR_SERVICE_CANNOT_ACCEPT_CTRL) continue;
+            return fail(std::format(L"Service stop failed (Windows error {}).", error));
+        }
+        ++requests;
+        requested_pid = active.pid;
+        requested_creation = active.created;
+        observed_stop = false;
+    }
+    return fail(L"The service did not stop in time.");
+}
+
+struct AppProcesses {
+    std::vector<KillTarget> targets;
+    bool unverified = false;
+};
+
+std::optional<AppProcesses> FindAppProcesses(const KillTarget& anchor, DWORD session,
+    const std::vector<BYTE>& user, const std::vector<RunningService>& services) {
+    const HANDLE raw = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (raw == INVALID_HANDLE_VALUE) return std::nullopt;
+    ProcessHandle snapshot(raw, CloseHandle);
+
+    PROCESSENTRY32W entry{sizeof(entry)};
+    if (!Process32FirstW(snapshot.get(), &entry)) return std::nullopt;
+    AppProcesses result;
+    do {
+        const DWORD pid = entry.th32ProcessID;
+        DWORD candidate_session = 0;
+        if (pid <= 4 || pid == GetCurrentProcessId() || !EqualsIgnoreCase(anchor.name, entry.szExeFile) ||
+            !ProcessIdToSessionId(pid, &candidate_session) || candidate_session != session) continue;
+
+        ProcessHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid), CloseHandle);
+        std::wstring path;
+        uint64_t created = 0;
+        if (!ReadProcessIdentity(process.get(), path, created)) {
+            if (process || GetLastError() == ERROR_ACCESS_DENIED) result.unverified = true;
+            continue;
+        }
+        if (!EqualsIgnoreCase(path, anchor.executable_path)) continue;
+        const auto candidate_user = ReadProcessUser(process.get());
+        if (candidate_user.empty() || std::ranges::any_of(services, [pid](const auto& service) { return service.pid == pid; })) {
+            result.unverified = true;
+            continue;
+        }
+        if (SameUser(user, candidate_user)) {
+            result.targets.push_back({anchor.name, anchor.display_name, pid, false, {}, created, std::move(path)});
+        }
+    } while (Process32NextW(snapshot.get(), &entry));
+    if (GetLastError() != ERROR_NO_MORE_FILES) return std::nullopt;
+    std::ranges::sort(result.targets, {}, &KillTarget::created);
+    return result;
+}
+
+} // namespace
+
 void FlyoutWindow::PrepareNetworkClose(const std::wstring& id) {
-    m_pending_targets.clear();m_service_options.clear();m_service_picker=false;m_service_page=0;
-    const auto entry=std::find_if(m_live_network.entries.begin(),m_live_network.entries.end(),[&](const auto& e){return e.id==id;});
-    if(entry==m_live_network.entries.end() || !fs::path(id).is_absolute()) {m_notice=L"No verified running app is available.";return;}
-    std::map<DWORD,uint64_t> active;
-    for(const auto& p:entry->processes){
-        HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,p.pid);
-        if(MatchesNetworkProcess(process,id,p.created))active[p.pid]=p.created;
-        if(process)CloseHandle(process);
+    const auto entry = std::ranges::find(m_live_network.entries, id, &LiveNetworkEntry::id);
+    if (entry == m_live_network.entries.end() || !fs::path(id).is_absolute()) {
+        m_notice = L"No verified running app is available.";
+        return;
     }
-    if(active.empty()){m_notice=L"This app has exited or its identity changed. Wait for a fresh reading.";return;}
-    // Resolve actual SCM service identities. Never terminate a shared service host.
-    SC_HANDLE scm=OpenSCManagerW(nullptr,nullptr,SC_MANAGER_ENUMERATE_SERVICE);
-    if(!scm){m_notice=L"Unable to verify service identities. Try running as administrator.";return;}
-    DWORD needed=0,count=0,resume=0;
-    EnumServicesStatusExW(scm,SC_ENUM_PROCESS_INFO,SERVICE_WIN32,SERVICE_ACTIVE,nullptr,0,&needed,&count,&resume,nullptr);
-    std::vector<BYTE> buffer(needed);resume=0;
-    const bool enumerated=needed&&EnumServicesStatusExW(scm,SC_ENUM_PROCESS_INFO,SERVICE_WIN32,SERVICE_ACTIVE,buffer.data(),DWORD(buffer.size()),&needed,&count,&resume,nullptr);
-    CloseServiceHandle(scm);
-    if(!enumerated){m_notice=L"Unable to read running services. No app was closed.";return;}
-    const auto services=reinterpret_cast<const ENUM_SERVICE_STATUS_PROCESSW*>(buffer.data());
-    for(DWORD i=0;i<count;++i){const auto& svc=services[i];
-        const auto it=active.find(svc.ServiceStatusProcess.dwProcessId);
-        if(it!=active.end())m_service_options.push_back({entry->name,svc.lpDisplayName,it->first,true,svc.lpServiceName,it->second,id,true});
+    bool matched = false;
+    for (const auto& identity : entry->processes) {
+        KillTarget target{std::wstring(BasenameOf(id)), entry->name, identity.pid, false, {}, identity.created, id};
+        ProcessHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target.pid), CloseHandle);
+        if (MatchesProcess(process.get(), target)) {
+            matched = true;
+            PrepareClose(std::move(target));
+            if (m_confirm_active) return;
+        }
     }
-    if(!m_service_options.empty()){
-        m_service_picker=true;m_confirm_active=true;m_focus=0;
-        m_pending_kill={entry->name,entry->name,0,true,L"",0,id,true};return;
+    if (!matched) m_notice = L"This app has exited or its identity changed.";
+}
+
+void FlyoutWindow::PrepareClose(KillTarget target) {
+    m_service_options.clear();
+    m_service_picker = false;
+    m_service_page = 0;
+
+    // A known protected row can show its warning even when its process cannot be opened.
+    if (!target.is_critical || EqualsIgnoreCase(target.name, L"svchost.exe")) {
+        ProcessHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target.pid), CloseHandle);
+        std::wstring path;
+        uint64_t created = 0;
+        if (!target.created || !ReadProcessIdentity(process.get(), path, created) || target.created != created ||
+            !EqualsIgnoreCase(BasenameOf(path), target.name) ||
+            (!target.executable_path.empty() && !EqualsIgnoreCase(path, target.executable_path))) {
+            m_notice = L"Process identity is unavailable. Refresh and try again.";
+            return;
+        }
+        target.executable_path = std::move(path);
+        const auto services = RunningServices();
+        if (!services) {
+            m_notice = L"Unable to verify running services.";
+            return;
+        }
+        for (const auto& service : *services) {
+            if (service.pid != target.pid) continue;
+            auto option = target;
+            option.display_name = service.display_name;
+            option.is_service = true;
+            option.service_name = service.name;
+            option.is_critical = IsProtectedService(option) || IsProtectedProcess(process.get(), target);
+            m_service_options.push_back(std::move(option));
+        }
+        if (m_service_options.size() == 1) target = m_service_options.front();
+        else if (!m_service_options.empty()) m_service_picker = true;
+        else {
+            target.is_critical = IsProtectedProcess(process.get(), target);
+            if (!target.is_critical && !IsCurrentUserProcess(process.get(), target.pid)) {
+                m_notice = L"This app belongs to another user or session.";
+                return;
+            }
+        }
     }
-    if(_wcsicmp(entry->name.c_str(),L"svchost.exe")==0){m_notice=L"No verified service can be stopped for this host.";return;}
-    // App rows aggregate executable instances (e.g. a browser's network workers).
-    // Freeze the exact path, PID and creation time of each instance for confirmation.
-    HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
-    PROCESSENTRY32W pe{};pe.dwSize=sizeof(pe);
-    if(snapshot!=INVALID_HANDLE_VALUE){
-        if(Process32FirstW(snapshot,&pe))do{
-            if(pe.th32ProcessID<=4 || pe.th32ProcessID==GetCurrentProcessId())continue;
-            HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,pe.th32ProcessID);
-            wchar_t path[32768]{};DWORD length=_countof(path);FILETIME birth{},exit{},kernel{},user{};
-            if(process&&QueryFullProcessImageNameW(process,0,path,&length)&&_wcsicmp(path,id.c_str())==0&&GetProcessTimes(process,&birth,&exit,&kernel,&user))
-                m_pending_targets.push_back({pe.szExeFile,entry->name,pe.th32ProcessID,false,L"",(uint64_t(birth.dwHighDateTime)<<32)|birth.dwLowDateTime,id,IsSystemCriticalProcess(pe.szExeFile,id,false)});
-            if(process)CloseHandle(process);
-        }while(Process32NextW(snapshot,&pe));CloseHandle(snapshot);
-    }
-    if(m_pending_targets.empty()){m_notice=L"No running app instances can be closed.";return;}
-    m_pending_kill=m_pending_targets.front();m_confirm_active=true;m_focus=1;
+    m_pending_kill = std::move(target);
+    m_confirm_active = true;
+    m_focus = (m_service_picker || m_pending_kill.is_critical) ? 0 : 1;
 }
 
 FlyoutWindow::FlyoutWindow() {
 }
 
 FlyoutWindow::~FlyoutWindow() {
+    if (m_close_worker.valid()) m_close_worker.wait();
     if (m_storage_worker.valid()) {
         try { m_storage_worker.wait(); } catch (...) {}
     }
@@ -206,7 +493,12 @@ bool FlyoutWindow::IsVisible() const {
 
 void FlyoutWindow::UpdateData(const TelemetryData& data, const std::vector<ProcessInfo>& top_processes, const std::wstring& local_ip) {
     m_latest_data = data;
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(m_recently_closed, [&](const auto& entry) { return entry.second <= now; });
     m_top_processes = top_processes;
+    std::erase_if(m_top_processes, [&](const ProcessInfo& p) {
+        return m_recently_closed.contains({p.pid, p.created});
+    });
     m_has_data = true;
 
     if (!local_ip.empty()) {
@@ -221,7 +513,6 @@ void FlyoutWindow::UpdateData(const TelemetryData& data, const std::vector<Proce
     m_cpu_sparkline.Push(data.cpu_usage_percent);
     m_ram_sparkline.Push(data.ram_usage_percent);
 
-    auto now = std::chrono::steady_clock::now();
     if (IsVisible() && m_page == 0 && network_usage_provider && now - m_last_network_refresh >= std::chrono::seconds(15)) {
         m_cached_net_usage = network_usage_provider(false);
         m_last_network_refresh = now;
@@ -246,7 +537,16 @@ void FlyoutWindow::UpdateNetworkReport(const NetworkUsageReport& report) {
 
 void FlyoutWindow::UpdateLiveNetwork(const LiveNetworkSnapshot& snapshot) {
     m_live_network = snapshot;
+    FilterClosedNetworkProcesses();
     if (IsVisible()) InvalidateRect(m_hwnd, nullptr, FALSE);
+}
+
+void FlyoutWindow::FilterClosedNetworkProcesses() {
+    for (auto& entry : m_live_network.entries) {
+        std::erase_if(entry.processes, [&](const LiveNetworkProcess& process) {
+            return m_recently_closed.contains({process.pid, process.created});
+        });
+    }
 }
 
 void FlyoutWindow::RefreshNetworkUsage() {
@@ -262,50 +562,123 @@ void FlyoutWindow::RefreshNetworkUsage() {
 }
 
 bool FlyoutWindow::TerminateTarget(const KillTarget& target, std::wstring& out_message) {
-    const auto label = target.display_name.empty() ? target.name : target.display_name;
-    auto fail = [&](const std::wstring& reason) { out_message = reason; return false; };
-    // SRUM identifiers may be paths/package IDs, never shell commands or service names.
-    if (target.is_service) {
-        if (target.service_name.empty()) return fail(L"No verified service identifier available.");
-        SC_HANDLE manager = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
-        if (!manager) return fail(L"Unable to access Service Manager.");
-        SC_HANDLE service = OpenServiceW(manager, target.service_name.c_str(), SERVICE_STOP | SERVICE_QUERY_STATUS);
-        if (!service) { CloseServiceHandle(manager); return fail(L"Service unavailable or access denied."); }
-        if(target.created){
-            SERVICE_STATUS_PROCESS current{};DWORD bytes=0;
-            HANDLE process=OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION,FALSE,target.pid);
-            const bool same=QueryServiceStatusEx(service,SC_STATUS_PROCESS_INFO,reinterpret_cast<BYTE*>(&current),sizeof(current),&bytes)&&
-                current.dwProcessId==target.pid&&MatchesNetworkProcess(process,target.executable_path,target.created);
-            if(process)CloseHandle(process);
-            if(!same){CloseServiceHandle(service);CloseServiceHandle(manager);return fail(L"Service identity changed. Refresh and try again.");}
+    out_message.clear();
+    if (!target.is_service && target.created && !target.is_critical) {
+        const auto services = RunningServices();
+        if (!services || std::ranges::any_of(*services, [&](const auto& service) { return service.pid == target.pid; })) {
+            out_message = L"Could not verify that the process is separate from Windows services.";
+            return false;
         }
-        SERVICE_STATUS status{};
-        const bool sent = ControlService(service, SERVICE_CONTROL_STOP, &status) != FALSE;
-        const DWORD error = sent ? ERROR_SUCCESS : GetLastError();
-        CloseServiceHandle(service); CloseServiceHandle(manager);
-        if (!sent) return fail(std::format(L"Service stop failed (Windows error {}).", error));
-        out_message = L"Stop requested: " + label;
-    } else {
-        if (target.pid <= 4 || target.pid == GetCurrentProcessId()) return fail(L"Protected or unavailable process.");
-        for (const auto* name : { L"csrss.exe", L"smss.exe", L"services.exe", L"lsass.exe", L"wininit.exe", L"winlogon.exe" })
-            if (_wcsicmp(target.name.c_str(), name) == 0) return fail(L"Protected Windows process.");
-        HANDLE process = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, target.pid);
-        if (!process) return fail(L"Process has exited or access was denied.");
-        wchar_t path[32768]{}; DWORD length = _countof(path); BOOL critical = FALSE;
-        const bool verified = QueryFullProcessImageNameW(process, 0, path, &length) &&
-            _wcsicmp(fs::path(path).filename().c_str(), fs::path(target.name).filename().c_str()) == 0 &&
-            (target.executable_path.empty() || MatchesNetworkProcess(process,target.executable_path,target.created)) &&
-            IsProcessCritical(process, &critical) && !critical;
-        if (!verified) { CloseHandle(process); return fail(L"Process identity changed or process is protected."); }
-        const bool killed = TerminateProcess(process, 1) != FALSE;
-        const DWORD error = killed ? ERROR_SUCCESS : GetLastError();
-        CloseHandle(process);
-        if (!killed) return fail(std::format(L"Close failed (Windows error {}).", error));
-        std::erase_if(m_top_processes, [&](const ProcessInfo& p) { return p.pid == target.pid; });
-        out_message = L"Close requested: " + label;
+    }
+    const bool closed = target.is_service ? StopServiceTarget(target, out_message) : CloseProcessTarget(target, out_message);
+    if (closed) NotifyClosed(target);
+    else if (out_message.empty()) out_message = L"Process exited or its identity changed.";
+    return closed;
+}
+
+void FlyoutWindow::NotifyClosed(const KillTarget& target) {
+    if (!target.is_service) {
+        // The telemetry workers may publish a cached sample after exit was confirmed.
+        m_recently_closed[{target.pid, target.created}] = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        std::erase_if(m_top_processes, [&](const ProcessInfo& p) {
+            return p.pid == target.pid && p.created == target.created;
+        });
     }
     if (on_kill_target) on_kill_target(target.name, target.pid, target.is_service);
-    return true;
+}
+
+void FlyoutWindow::CloseApp(const KillTarget& target, CloseResult& result) {
+    DWORD session = 0;
+    const auto user = ReadProcessUser(GetCurrentProcess());
+    if (user.empty() || !ProcessIdToSessionId(GetCurrentProcessId(), &session)) {
+        result.message = L"Could not verify the current user and session.";
+        return;
+    }
+
+    // Preparation verified the selected process. Keep closing the verified app group even
+    // if that original PID exits while the confirmation is open.
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::seconds(5);
+    std::optional<Clock::time_point> quiet_since;
+    std::vector<std::pair<KillTarget, ProcessHandle>> stopping;
+    std::wstring failure;
+    for (; Clock::now() < deadline; std::this_thread::sleep_for(std::chrono::milliseconds(150))) {
+        std::erase_if(stopping, [&](const auto& pending) {
+            if (WaitForSingleObject(pending.second.get(), 0) != WAIT_OBJECT_0) return false;
+            result.closed.push_back(pending.first);
+            return true;
+        });
+
+        const auto services = RunningServices();
+        if (!services) {
+            result.message = L"Could not verify that the app is separate from Windows services.";
+            return;
+        }
+        const auto group = FindAppProcesses(target, session, user, *services);
+        if (!group) {
+            result.message = L"Could not verify which app processes are running.";
+            return;
+        }
+
+        if (group->targets.empty() && !group->unverified && stopping.empty()) {
+            if (!quiet_since) quiet_since = Clock::now();
+            if (Clock::now() - *quiet_since >= std::chrono::milliseconds(750)) {
+                result.message = L"Closed " + target.display_name;
+                return;
+            }
+            continue;
+        }
+
+        quiet_since.reset();
+        failure = group->unverified ? L"Some matching processes could not be verified." : L"";
+        for (const auto& candidate : group->targets) {
+            if (std::ranges::any_of(stopping, [&](const auto& pending) {
+                return pending.first.pid == candidate.pid && pending.first.created == candidate.created;
+            })) continue;
+            std::wstring message;
+            auto process = RequestProcessClose(candidate, message);
+            if (process) stopping.emplace_back(candidate, std::move(process));
+            else if (!message.empty()) failure = std::move(message);
+        }
+    }
+    if (!failure.empty()) result.message = std::move(failure);
+    else if (!stopping.empty()) result.message = L"Some app processes are still shutting down.";
+    else result.message = L"The app is still running or restarted.";
+}
+
+void FlyoutWindow::StartClose() {
+    if (m_close_worker.valid() || m_pending_kill.is_critical) return;
+    m_confirm_active = false;
+    m_focus = -1;
+    m_notice = m_pending_kill.is_service ? L"Stopping service…" : L"Closing app processes…";
+    try {
+        m_close_worker = std::async(std::launch::async, [hwnd = m_hwnd, target = m_pending_kill] {
+            CloseResult result;
+            try {
+                if (target.is_service) {
+                    if (StopServiceTarget(target, result.message)) result.closed.push_back(target);
+                } else {
+                    CloseApp(target, result);
+                }
+            } catch (...) {
+                result.message = L"Could not verify that the item closed.";
+            }
+            PostMessageW(hwnd, kCloseReady, 0, 0);
+            return result;
+        });
+    } catch (...) {
+        m_notice = L"Could not start the close operation.";
+    }
+}
+
+void FlyoutWindow::AcceptCloseResult() {
+    if (!m_close_worker.valid()) return;
+    auto result = m_close_worker.get();
+    m_notice = std::move(result.message);
+    for (const auto& target : result.closed) NotifyClosed(target);
+    FilterClosedNetworkProcesses();
+    NormalizePage();
+    InvalidateRect(m_hwnd, nullptr, FALSE);
 }
 
 std::vector<DiskInfo> FlyoutWindow::SampleDrives() {
@@ -390,6 +763,10 @@ LRESULT CALLBACK FlyoutWindow::WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp
     if (!self) return DefWindowProcW(hwnd, msg, wp, lp);
 
     switch (msg) {
+        case kCloseReady:
+            self->AcceptCloseResult();
+            return 0;
+
         case kStorageReady:
             self->AcceptStorageSnapshot();
             return 0;
@@ -534,25 +911,23 @@ void FlyoutWindow::ActivateControl(int control) {
             else if(control==81)m_service_page=(std::min)(int((m_service_options.size()-1)/4),m_service_page+1);
             else if(control>=60&&control<64){
                 const size_t index=m_service_page*4+control-60;
-                if(index<m_service_options.size()){m_pending_targets={m_service_options[index]};m_pending_kill=m_pending_targets.front();m_service_picker=false;m_focus=1;}
+                if (index < m_service_options.size()) {
+                    m_pending_kill = m_service_options[index];
+                    m_service_picker = false;
+                    m_focus = m_pending_kill.is_critical ? 0 : 1;
+                }
             }
             InvalidateRect(m_hwnd,nullptr,FALSE);return;
         }
-        if (control == 50) { // Confirm termination
-            std::wstring feedback;
-            if(m_pending_targets.empty())m_pending_targets={m_pending_kill};
-            size_t succeeded=0;std::wstring failure;
-            for(const auto& target:m_pending_targets){if(TerminateTarget(target,feedback))++succeeded;else failure=feedback;}
-            m_notice=m_pending_targets.size()==1?feedback:std::format(L"Closed {} / {} app processes. {}",succeeded,m_pending_targets.size(),failure);
-            m_confirm_active = false;
-            m_focus = -1;
+        if (control == 50) {
+            StartClose();
             NormalizePage();
             InvalidateRect(m_hwnd, nullptr, FALSE);
             return;
         } else if (control == 51) { // Cancel termination
             m_confirm_active = false;
             m_focus = -1;
-            m_notice = L"Termination cancelled.";
+            m_notice = m_pending_kill.is_critical ? kProtectedItem : L"Termination cancelled.";
             NormalizePage();
             InvalidateRect(m_hwnd, nullptr, FALSE);
             return;
@@ -592,12 +967,12 @@ void FlyoutWindow::ActivateControl(int control) {
     else if (control >= 200) {
         for (const auto& ka : m_kill_actions) {
             if (ka.control_id == control) {
-                if(!ka.target.executable_path.empty() && !ka.target.created){PrepareNetworkClose(ka.target.executable_path);break;}
-                m_pending_targets.clear();m_service_picker=false;
-                m_confirm_active = true;
-                m_focus = 1; // Cancel is the initial keyboard action.
-                m_pending_kill = ka.target;
-                InvalidateRect(m_hwnd, nullptr, FALSE);
+                if (m_close_worker.valid()) break;
+                if (!ka.target.executable_path.empty() && !ka.target.created) {
+                    PrepareNetworkClose(ka.target.executable_path);
+                } else {
+                    PrepareClose(ka.target);
+                }
                 break;
             }
         }
@@ -1037,7 +1412,7 @@ void FlyoutWindow::Render() {
                     text(p.name, critical ? 48.0f : 29.0f, row + 3, critical ? 225.0f : 244.0f, 12.5f, ink, true);
                     text(std::format(L"PID {}", p.pid), 29, row + 21, 185, 10.5f, muted);
                     right(kind == 0 ? FormatPercent(p.cpu_percent) : format_mem_with_pct(p.memory_bytes), 406, row + 9, 126, 12.0f, accent, true);
-                    endProcess(row + 5, {p.name, p.name, p.pid, false, L"", 0, L"", critical});
+                    endProcess(row + 5, {p.name, p.name, p.pid, false, L"", p.created, L"", critical});
                 }
                 if (processes.empty()) text(L"Waiting for running processes\u2026", 29, top + 47, 410, 13, muted);
             }
@@ -1065,7 +1440,7 @@ void FlyoutWindow::Render() {
                   m_process_sort == ProcessSort::Gpu ? violet : muted, m_process_sort == ProcessSort::Gpu);
             right(format_mem_with_pct(p.memory_bytes), 406, y + 12, 122, 12.0f,
                   m_process_sort == ProcessSort::Memory ? mint : ink, m_process_sort == ProcessSort::Memory);
-            endProcess(y + 8, {p.name, p.name, p.pid, false, L"", 0, L"", critical});
+            endProcess(y + 8, {p.name, p.name, p.pid, false, L"", p.created, L"", critical});
             y += kProcessRowStep;
         }
         if (processes.empty()) text(L"Waiting for running processes\u2026", 28, y + 12, 410, 13, muted);
@@ -1116,12 +1491,12 @@ void FlyoutWindow::Render() {
             m_renderer->DrawRoundedRect(dialog, 10, m_palette.Border(0xD94B5E));
             text(L"Choose a service to stop", 34, 108, 411, 21, m_palette.Ink(0xFF8C96), true);
             text(m_pending_kill.display_name, 34, 142, 411, 14.5f, blue, true);
-            text(L"Warning: Stopping Windows services can cause issues in your laptop.", 34, 168, 411, 12, m_palette.Ink(0xFF9AA4), true);
+            text(L"Protected Windows services cannot be stopped here.", 34, 168, 411, 12, m_palette.Ink(0xFF9AA4), true);
             for (int i = 0; i < 4; ++i) {
                 const size_t index = m_service_page * 4 + i;
                 if (index >= m_service_options.size()) break;
                 const auto& option = m_service_options[index];
-                button(D2D1::RectF(34, 206 + i * 44.0f, 446, 244 + i * 44.0f), 60 + i, option.display_name, ButtonStyle::Filled);
+                button(D2D1::RectF(34, 206 + i * 44.0f, 446, 244 + i * 44.0f), 60 + i, option.display_name, option.is_critical ? ButtonStyle::Destructive : ButtonStyle::Filled);
             }
             const int pages = (std::max)(1, int((m_service_options.size() + 3) / 4));
             button(D2D1::RectF(34, 405, 136, 441), 80, L"Previous", ButtonStyle::Quiet, false, m_service_page > 0);
@@ -1129,9 +1504,7 @@ void FlyoutWindow::Render() {
             button(D2D1::RectF(344, 405, 446, 441), 81, L"Next", ButtonStyle::Quiet, false, m_service_page + 1 < pages);
             button(D2D1::RectF(324, 472, 446, 514), 51, L"Cancel", ButtonStyle::Quiet, true);
         } else {
-            const bool critical_warn = m_pending_kill.is_critical || m_pending_kill.is_service ||
-                IsSystemCriticalProcess(m_pending_kill.name, m_pending_kill.executable_path, m_pending_kill.is_service);
-            if (critical_warn) {
+            if (m_pending_kill.is_critical) {
                 const float top = (m_height - 260) / 2.0f;
                 const auto dialog = D2D1::RectF(26, top, 454, top + 260);
                 card(dialog);
@@ -1139,23 +1512,20 @@ void FlyoutWindow::Render() {
                 text(L"Warning: Important system item", 42, top + 16, 396, 21, m_palette.Ink(0xFF7A85), true);
                 const auto& name = m_pending_kill.display_name.empty() ? m_pending_kill.name : m_pending_kill.display_name;
                 text(name, 42, top + 52, 396, 15.5f, blue, true);
-                text(m_pending_targets.size() > 1 ? std::format(L"{} processes will close", m_pending_targets.size()) :
-                     m_pending_kill.is_service ? L"Service: " + m_pending_kill.service_name : std::format(L"PID {}", m_pending_kill.pid),
+                text(m_pending_kill.is_service ? m_pending_kill.service_name : std::format(L"PID {}", m_pending_kill.pid),
                      42, top + 77, 396, 12.5f, muted);
                 surface(D2D1::RectF(42, top + 108, 438, top + 172), 0x3A1A23, 8);
                 m_renderer->DrawRoundedRect(D2D1::RectF(42.5f, top + 108.5f, 437.5f, top + 171.5f), 8, m_palette.Border(0xD94B5E), 1.0f);
-                text(L"Not recommended to close.", 54, top + 116, 372, 13, m_palette.Ink(0xFF9AA4), true);
-                text(L"Closing this can make issues or crashes in your laptop.", 54, top + 139, 372, 12, m_palette.Ink(0xFFD4D8));
-                button(D2D1::RectF(196, top + 196, 316, top + 236), 50, m_pending_kill.is_service ? L"Stop anyway" : L"Close anyway", ButtonStyle::Destructive);
-                button(D2D1::RectF(324, top + 196, 438, top + 236), 51, L"Cancel", ButtonStyle::Quiet, true);
+                text(L"This item cannot be closed.", 54, top + 116, 372, 13, m_palette.Ink(0xFF9AA4), true);
+                text(L"Windows needs this item to stay running.", 54, top + 139, 372, 12, m_palette.Ink(0xFFD4D8));
+                button(D2D1::RectF(324, top + 196, 438, top + 236), 51, L"OK", ButtonStyle::Quiet, true);
             } else {
                 const float top = (m_height - 230) / 2.0f;
                 card(D2D1::RectF(26, top, 454, top + 230));
                 text(m_pending_kill.is_service ? L"Stop this service?" : L"Force close this app?", 42, top + 16, 396, 22, ink, true);
                 const auto& name = m_pending_kill.display_name.empty() ? m_pending_kill.name : m_pending_kill.display_name;
                 text(name, 42, top + 55, 396, 16, blue, true);
-                text(m_pending_targets.size() > 1 ? std::format(L"{} processes will close", m_pending_targets.size()) :
-                     m_pending_kill.is_service ? L"Service: " + m_pending_kill.service_name : std::format(L"PID {}", m_pending_kill.pid),
+                text(m_pending_kill.is_service ? m_pending_kill.service_name : L"All matching app processes in this session",
                      42, top + 82, 396, 13, muted);
                 text(L"Unsaved work may be lost.", 42, top + 123, 396, 14, amber);
                 button(D2D1::RectF(196, top + 173, 316, top + 213), 50, m_pending_kill.is_service ? L"Stop service" : L"Force close", ButtonStyle::Destructive);

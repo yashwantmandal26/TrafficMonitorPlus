@@ -126,6 +126,18 @@ float TextRenderer::GetHeatFactor(DisplayItem item, const TelemetryData& data) {
     }
     if(value<0||!std::isfinite(value))return -1;
     limit=(std::max)(1.0,limit);
+    const bool usage = item == DisplayItem::RamUsage || item == DisplayItem::CpuUsage ||
+                       item == DisplayItem::GpuUsage;
+    const bool temperature = item == DisplayItem::CpuTemp || item == DisplayItem::GpuTemp;
+    const double yellow = item == DisplayItem::RamUsage ? 30.0 : 60.0;
+    if ((usage || temperature) && limit > yellow) {
+        const double orange = usage && limit > 80.0
+            ? 80.0
+            : (std::max)(limit * 0.75, (yellow + limit) / 2.0);
+        if (value < yellow) return static_cast<float>(0.25 * value / yellow);
+        if (value < orange) return static_cast<float>(0.25 + 0.25 * (value - yellow) / (orange - yellow));
+        return static_cast<float>(std::clamp(0.5 + 0.5 * (value - orange) / (limit - orange), 0.5, 1.0));
+    }
     if(item==DisplayItem::DownloadSpeed||item==DisplayItem::UploadSpeed){
         const double yellow=150.0*1024;
         const double orange=limit*(item==DisplayItem::DownloadSpeed?0.20:0.25);
@@ -482,6 +494,12 @@ float TextRenderer::RenderAutoCompact(const std::vector<RenderItem>& items,float
 }
 
 std::optional<HitItem> TextRenderer::HitTest(const std::vector<HitItem>& items, float dip_x, float dip_y) {
+    for (const auto& entry : items) {
+        if (dip_x >= entry.rect.left && dip_x < entry.rect.right &&
+            dip_y >= entry.rect.top && dip_y < entry.rect.bottom) {
+            return entry;
+        }
+    }
     for (const auto& entry : items) {
         if (dip_x >= entry.rect.left - 2.0f && dip_x <= entry.rect.right + 2.0f &&
             dip_y >= entry.rect.top - 2.0f && dip_y <= entry.rect.bottom + 2.0f) {

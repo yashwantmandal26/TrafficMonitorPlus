@@ -26,17 +26,18 @@ public:
 
     void SetDarkAppearance(bool dark);
     bool Init(HINSTANCE hInstance);
-    void ShowAt(POINT anchor_screen, bool above_anchor, DisplayItem metric = DisplayItem::_Count);
+    void ShowAt(POINT anchor_screen, bool above_anchor, DisplayItem metric = DisplayItem::DownloadSpeed);
     void Hide();
     bool IsVisible() const;
 
     void UpdateUsage(const std::wstring& date, const UsageTotal& today);
     void UpdateProcesses(std::vector<HoverProcessRow> rows);
+    void UpdateTemperature(double latest, const TemperatureSummary& summary);
 
 private:
     static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
     void Reposition(POINT anchor_screen, bool above_anchor);
-    void Render();
+    bool Render();
 
     HWND m_hwnd = nullptr;
     HINSTANCE m_hInstance = nullptr;
@@ -46,8 +47,9 @@ private:
 
     std::wstring m_date;
     UsageTotal m_today{};
-    DisplayItem m_metric = DisplayItem::_Count;
+    DisplayItem m_metric = DisplayItem::DownloadSpeed;
     std::vector<HoverProcessRow> m_process_rows;
+    std::array<std::wstring, 3> m_temperatures;
 
     static constexpr int kLogicalWidth = 224;
     static constexpr int kLogicalHeight = 116;

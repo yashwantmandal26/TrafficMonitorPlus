@@ -38,7 +38,6 @@ int main() {
         check(tmp::VERSION_MAJOR == VER_MAJOR, "VERSION_MAJOR matches res/version.h");
         check(tmp::VERSION_MINOR == VER_MINOR, "VERSION_MINOR matches res/version.h");
         check(tmp::VERSION_PATCH == VER_PATCH, "VERSION_PATCH matches res/version.h");
-        check(tmp::VERSION_MAJOR == 2 && tmp::VERSION_MINOR == 0 && tmp::VERSION_PATCH == 5, "Current release version is 2.0.5");
 
         // Verify manifest contains matching version
         std::ifstream manifest("res/app.manifest");
@@ -48,12 +47,12 @@ int main() {
         std::string line;
         bool found_manifest_ver = false;
         while (std::getline(manifest, line)) {
-            if (line.find("version=\"2.0.5.0\"") != std::string::npos) {
+            if (line.find("version=\"" VER_FILEVERSION_STR "\"") != std::string::npos) {
                 found_manifest_ver = true;
                 break;
             }
         }
-        check(found_manifest_ver, "app.manifest specifies version 2.0.5.0");
+        check(found_manifest_ver, "app.manifest specifies the executable version");
         check(!tmp::Updater::IsNewerVersion(L"v1.86",2,0,5), "Public legacy 1.86 does not supersede 2.0.5");
         check(tmp::Updater::IsNewerVersion(L"v2.0.5",2,0,4), "2.0.4 discovers the 2.0.5 update");
 
@@ -334,12 +333,51 @@ int main() {
         check(card.Init(GetModuleHandleW(nullptr)), "UsageHoverCard initialized");
         card.UpdateUsage(L"2026-12-05", { 2147483648ULL, 331350016ULL });
         card.ShowAt(POINT{ 600, 900 }, true);
+        check(card.IsVisible(), "UsageHoverCard visible after ShowAt");
+        HWND hover_window = nullptr;
+        EnumThreadWindows(GetCurrentThreadId(), [](HWND hwnd, LPARAM result) -> BOOL {
+            wchar_t name[64]{};
+            GetClassNameW(hwnd, name, _countof(name));
+            if (wcscmp(name, L"TrafficMonitorPlusUsageHover") != 0) return TRUE;
+            *reinterpret_cast<HWND*>(result) = hwnd;
+            return FALSE;
+        }, reinterpret_cast<LPARAM>(&hover_window));
+        auto capture_background = [&]() -> COLORREF {
+            RECT bounds{};
+            if (!GetWindowRect(hover_window, &bounds)) return CLR_INVALID;
+            DwmFlush();
+            HDC screen = GetDC(nullptr);
+            HDC sample = CreateCompatibleDC(screen);
+            HBITMAP bitmap = CreateCompatibleBitmap(screen, 1, 1);
+            HGDIOBJ previous = SelectObject(sample, bitmap);
+            const bool captured = BitBlt(sample, 0, 0, 1, 1, screen, (bounds.left + bounds.right) / 2,
+                                          bounds.top + (bounds.bottom - bounds.top) / 16,
+                                          SRCCOPY | CAPTUREBLT);
+            const COLORREF pixel = captured ? GetPixel(sample, 0, 0) : CLR_INVALID;
+            SelectObject(sample, previous);
+            DeleteObject(bitmap);
+            DeleteDC(sample);
+            ReleaseDC(nullptr, screen);
+            return pixel;
+        };
+        HIGHCONTRASTW contrast{sizeof(contrast)};
+        if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
+            !(contrast.dwFlags & HCF_HIGHCONTRASTON)) {
+            // Sample before dispatching WM_PAINT. Each reopen must already have a frame.
+            for (bool dark : {true, false, true, false}) {
+                card.Hide();
+                card.SetDarkAppearance(dark);
+                card.ShowAt(POINT{600, 900}, true);
+                const COLORREF pixel = capture_background();
+                check(pixel != CLR_INVALID && (dark ? GetRValue(pixel) < 60 : GetRValue(pixel) > 215),
+                      "Hover card presents the correct background before the first paint message");
+            }
+        }
         MSG msg{};
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        check(card.IsVisible(), "UsageHoverCard visible after ShowAt");
         for (auto metric : {tmp::DisplayItem::CpuUsage, tmp::DisplayItem::GpuUsage, tmp::DisplayItem::RamUsage}) {
             const auto value = metric == tmp::DisplayItem::RamUsage ? L"125.0 MB" : L"12.5%";
             card.UpdateProcesses({{L"worker.exe", 42, value},
@@ -350,6 +388,13 @@ int main() {
                 DispatchMessageW(&msg);
             }
             check(card.IsVisible(), "Process usage hover card renders while visible");
+        }
+        for (auto metric : {tmp::DisplayItem::CpuTemp, tmp::DisplayItem::GpuTemp}) {
+            card.Hide();
+            card.UpdateTemperature(metric == tmp::DisplayItem::CpuTemp ? 43.0 : -1.0,
+                                   {41.0, 48.0, L"Test sensor"});
+            card.ShowAt(POINT{600, 900}, true, metric);
+            check(card.IsVisible(), "Temperature hover card presents before the first paint message");
         }
         card.Hide();
         check(!card.IsVisible(), "UsageHoverCard hides cleanly");

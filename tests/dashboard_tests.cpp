@@ -12,8 +12,9 @@ struct FlyoutWindowTestAccess {
     static bool has(const FlyoutWindow& w,int id){for(const auto& c:w.m_controls)if(c.id==id)return true;return false;}
     static int page(const FlyoutWindow& w){return w.m_scroll;}
     static DWORD firstPid(const FlyoutWindow& w){return w.m_kill_actions.empty()?0:w.m_kill_actions.front().target.pid;}
-    static size_t pendingCount(const FlyoutWindow& w){return w.m_pending_targets.size();}
-    static void servicePicker(FlyoutWindow& w){w.m_confirm_active=true;w.m_service_picker=true;w.m_service_page=0;w.m_service_options={{L"svchost.exe",L"Service A",123,true,L"svcA"},{L"svchost.exe",L"Service B",123,true,L"svcB"}};InvalidateRect(w.GetHwnd(),nullptr,FALSE);}
+    static bool closing(const FlyoutWindow& w){return w.m_close_worker.valid();}
+    static const std::wstring& notice(const FlyoutWindow& w){return w.m_notice;}
+    static void servicePicker(FlyoutWindow& w){w.m_confirm_active=true;w.m_service_picker=true;w.m_service_page=0;w.m_service_options={{L"svchost.exe",L"Service A",123,true,L"svcA",1,L"C:\\Windows\\System32\\svchost.exe",true},{L"svchost.exe",L"Service B",123,true,L"svcB"}};InvalidateRect(w.GetHwnd(),nullptr,FALSE);}
     static bool fits(const FlyoutWindow& w){
         for(const auto& c:w.m_controls)if(c.rect.left<0||c.rect.top<0||c.rect.right>w.GetWidth()||c.rect.bottom>w.GetHeight())return false;
         for(size_t i=0;i<w.m_controls.size();++i)for(size_t j=i+1;j<w.m_controls.size();++j){
@@ -77,10 +78,7 @@ int main(int argc,char** argv){
         SendMessageW(w.GetHwnd(),WM_MOUSEWHEEL,MAKEWPARAM(0,-WHEEL_DELTA),0);UpdateWindow(w.GetHwnd());
         check(tmp::FlyoutWindowTestAccess::page(w)>0,"overview has real scrolling");
         click(22);check(tmp::FlyoutWindowTestAccess::firstPid(w)==100,"CPU ranking");
-        click(200);check(w.IsConfirmingKill(),"close opens modal");
-        check(!tmp::FlyoutWindowTestAccess::has(w,0),"modal removes background targets");
-        SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_RETURN,0);UpdateWindow(w.GetHwnd());check(!w.IsConfirmingKill(),"Enter defaults to Cancel");
-        click(200);click(51);
+        click(200);check(!w.IsConfirmingKill(),"unverified process row cannot be closed");
         // Critical system process opens warning confirmation without overlap and keeps Cancel default.
         {
             auto sys_procs = processes;
@@ -92,9 +90,10 @@ int main(int argc,char** argv){
             click(200);
             check(w.IsConfirmingKill() && w.GetPendingKill().is_critical, "critical system process sets warning state");
             check(tmp::FlyoutWindowTestAccess::fits(w), "critical warning modal controls fit");
+            check(!tmp::FlyoutWindowTestAccess::has(w,50), "critical warning has no force-close button");
             SendMessageW(w.GetHwnd(), WM_KEYDOWN, VK_RETURN, 0);
             UpdateWindow(w.GetHwnd());
-            check(!w.IsConfirmingKill(), "critical warning Enter still defaults to Cancel");
+            check(!w.IsConfirmingKill(), "Enter acknowledges the critical warning");
             w.UpdateData(data, processes, L"192.168.1.2");
             UpdateWindow(w.GetHwnd());
         }
@@ -138,12 +137,15 @@ int main(int argc,char** argv){
         check(!w.TerminateTarget({L"System",L"System",4,false,L""},feedback),"system protected");
         check(!w.TerminateTarget({L"service",L"Service",0,true,L""},feedback),"unverified service protected");check(callbacks==0,"failed termination sends no success callback");
         // Verify service selection without stopping any real Windows service.
+        tmp::FlyoutWindowTestAccess::servicePicker(w);UpdateWindow(w.GetHwnd());click(60);
+        check(w.GetPendingKill().is_critical && !tmp::FlyoutWindowTestAccess::has(w,50), "protected service has no stop button");
+        check(!w.TerminateTarget(w.GetPendingKill(),feedback),"protected service is blocked by the stop action");click(51);
         tmp::FlyoutWindowTestAccess::servicePicker(w);UpdateWindow(w.GetHwnd());click(61);
-        check(w.GetPendingKill().is_service&&w.GetPendingKill().service_name==L"svcB"&&tmp::FlyoutWindowTestAccess::pendingCount(w)==1,"shared-host picker selects only the requested service");click(51);
+        check(w.GetPendingKill().is_service&&w.GetPendingKill().service_name==L"svcB","shared-host picker selects only the requested service");click(51);
         check(!w.TerminateTarget({L"svchost.exe",L"Mismatch",MAXDWORD,true,L"Winmgmt",1,L"C:\\Windows\\System32\\svchost.exe"},feedback),"service PID mismatch cannot stop a real service");
         // Only close children created by this test, never any user application.
         wchar_t exe[32768]{};GetModuleFileNameW(nullptr,exe,32768);
-        PROCESS_INFORMATION child{},sibling{};STARTUPINFOW start{sizeof(start)};
+        PROCESS_INFORMATION child{},sibling{},late{},replacement{};STARTUPINFOW start{sizeof(start)};
         auto spawn=[&](PROCESS_INFORMATION& p){std::wstring command=L"\""+std::wstring(exe)+L"\" --owned-child";return CreateProcessW(exe,command.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&start,&p)!=FALSE;};
         const bool first=spawn(child),second=spawn(sibling);check(first&&second,"create owned app processes");
         if(first&&second){
@@ -153,14 +155,68 @@ int main(int argc,char** argv){
             click(4);click(21);
             live.entries.clear();tmp::LiveNetworkEntry row{};row.id=exe;row.name=fs::path(exe).filename().wstring();row.upload_bps=1000;row.download_bps=2000;row.processes.push_back({child.dwProcessId,created});live.entries.push_back(row);live.sampled_at=std::chrono::steady_clock::now();w.UpdateLiveNetwork(live);UpdateWindow(w.GetHwnd());
             check(tmp::FlyoutWindowTestAccess::has(w,200)&&tmp::FlyoutWindowTestAccess::has(w,201),"upload and download rows both have close buttons");
-            click(200);check(w.IsConfirmingKill()&&tmp::FlyoutWindowTestAccess::pendingCount(w)==2,"upload cross freezes the exact app process group");click(51);
+            click(200);check(w.IsConfirmingKill(),"upload cross opens group close confirmation");click(51);
             check(WaitForSingleObject(child.hProcess,0)==WAIT_TIMEOUT&&WaitForSingleObject(sibling.hProcess,0)==WAIT_TIMEOUT,"cancel leaves both app processes running");
-            click(201);check(w.IsConfirmingKill(),"download cross opens confirmation");click(50);
-            check(WaitForSingleObject(child.hProcess,3000)==WAIT_OBJECT_0&&WaitForSingleObject(sibling.hProcess,3000)==WAIT_OBJECT_0,"confirmed network close terminates the owned app group");
-            check(callbacks==2,"success callbacks only for successfully closed processes");
-            click(200);check(!w.IsConfirmingKill(),"stale network row cannot target an exited or reused process");
+            click(201);check(w.IsConfirmingKill(),"download cross opens confirmation");
+            check(spawn(late),"create another app process before confirmation");
+            click(50);
+            for (int i=0;i<80 && tmp::FlyoutWindowTestAccess::closing(w);++i) pump(50);
+            check(WaitForSingleObject(child.hProcess,3000)==WAIT_OBJECT_0&&WaitForSingleObject(sibling.hProcess,3000)==WAIT_OBJECT_0&&late.hProcess&&WaitForSingleObject(late.hProcess,3000)==WAIT_OBJECT_0,"confirmed network close terminates the owned app group");
+            check(callbacks==3,"success callbacks only for verified closed processes");
+            w.UpdateLiveNetwork(live);UpdateWindow(w.GetHwnd());
+            check(!tmp::FlyoutWindowTestAccess::has(w,200),"cached network sample cannot restore an exited process action");
+            PROCESS_INFORMATION owner{};
+            if (spawn(owner)) {
+                GetProcessTimes(owner.hProcess,&birth,&exit,&kernel,&user);
+                tmp::ProcessInfo ownerRow{};
+                ownerRow.pid=owner.dwProcessId;
+                ownerRow.name=row.name;
+                ownerRow.created=(uint64_t(birth.dwHighDateTime)<<32)|birth.dwLowDateTime;
+                w.UpdateData(data,{ownerRow});
+                click(5);click(200);
+                check(w.IsConfirmingKill(),"process row opens app group confirmation");
+                check(!tmp::FlyoutWindowTestAccess::has(w,0),"modal removes background targets");
+                SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_RETURN,0);UpdateWindow(w.GetHwnd());
+                check(!w.IsConfirmingKill()&&WaitForSingleObject(owner.hProcess,0)==WAIT_TIMEOUT,"Enter defaults to Cancel");
+                click(200);click(50);
+                check(WaitForSingleObject(owner.hProcess,3000)==WAIT_OBJECT_0,"process row force closes original app");
+                check(spawn(replacement),"start a replacement app process during close verification");
+                for (int i=0;i<80 && tmp::FlyoutWindowTestAccess::closing(w);++i) pump(50);
+                check(replacement.hProcess&&WaitForSingleObject(replacement.hProcess,0)==WAIT_OBJECT_0,
+                    "process row also closes an immediate replacement");
+                check(callbacks==5&&tmp::FlyoutWindowTestAccess::notice(w).starts_with(L"Closed "),
+                    "app success reported after verifying both exits");
+                w.UpdateData(data,{ownerRow});UpdateWindow(w.GetHwnd());
+                check(!tmp::FlyoutWindowTestAccess::has(w,200),"cached process sample cannot restore a confirmed closed row");
+                CloseHandle(owner.hThread);CloseHandle(owner.hProcess);
+            } else check(false,"create owned process for process tab");
+
+            PROCESS_INFORMATION selected{}, remaining{};
+            const bool selectedStarted=spawn(selected), remainingStarted=spawn(remaining);
+            check(selectedStarted&&remainingStarted,"create owned app group to test an exiting selected process");
+            if (selectedStarted&&remainingStarted) {
+                GetProcessTimes(selected.hProcess,&birth,&exit,&kernel,&user);
+                tmp::ProcessInfo selectedRow{};
+                selectedRow.pid=selected.dwProcessId;
+                selectedRow.name=row.name;
+                selectedRow.created=(uint64_t(birth.dwHighDateTime)<<32)|birth.dwLowDateTime;
+                w.UpdateData(data,{selectedRow});UpdateWindow(w.GetHwnd());
+                click(200);
+                check(w.IsConfirmingKill(),"app group confirmed from the selected process");
+                check(TerminateProcess(selected.hProcess,0)&&WaitForSingleObject(selected.hProcess,3000)==WAIT_OBJECT_0,
+                    "selected app process exits before confirmation");
+                CloseHandle(selected.hThread);CloseHandle(selected.hProcess);selected={};
+                click(50);
+                for (int i=0;i<120 && tmp::FlyoutWindowTestAccess::closing(w);++i) pump(50);
+                check(WaitForSingleObject(remaining.hProcess,0)==WAIT_OBJECT_0 &&
+                    tmp::FlyoutWindowTestAccess::notice(w).starts_with(L"Closed "),
+                    "the rest of the confirmed app group closes after the selected process is gone");
+            }
+            for (const auto* owned : {&selected,&remaining}) {
+                if (owned->hProcess) { CloseHandle(owned->hThread); CloseHandle(owned->hProcess); }
+            }
         }
-        for(auto* childInfo:{&child,&sibling})if(childInfo->hProcess){CloseHandle(childInfo->hThread);CloseHandle(childInfo->hProcess);}
+        for(auto* childInfo:{&child,&sibling,&late,&replacement})if(childInfo->hProcess){CloseHandle(childInfo->hThread);CloseHandle(childInfo->hProcess);}
         click(7);SendMessageW(w.GetHwnd(),WM_ACTIVATE,WA_INACTIVE,0);check(!w.IsVisible(),"unpin restores dismissal");
         w.Show({500,800},true);UpdateWindow(w.GetHwnd());SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_TAB,0);SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_TAB,0);SendMessageW(w.GetHwnd(),WM_KEYDOWN,VK_RETURN,0);check(!w.IsVisible(),"keyboard close");
     }

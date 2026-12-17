@@ -7,7 +7,7 @@
     "check_updates": true,
     "compact": true,
     "cpu_alert_sustained_sec": 30,
-    "cpu_alert_threshold": 90,
+    "cpu_alert_threshold": 95,
     "custom_label_colors": {},
     "custom_value_colors": {},
     "display_mode": "taskbar",
@@ -16,7 +16,7 @@
     "font_family": "Segoe UI",
     "font_size": 13,
     "frequency_color_threshold_ghz": 5,
-    "gpu_color_threshold": 90,
+    "gpu_color_threshold": 95,
     "hide_on_fullscreen": true,
     "item_spacing": 3,
     "items": {
