@@ -46,11 +46,11 @@ struct Settings {
 
     // ─── Notifications ────────────────────────────────────
     bool notifications_enabled = false;
-    int cpu_alert_threshold = 95;
+    int cpu_alert_threshold = 90;
     int cpu_alert_sustained_sec = 30;
-    int ram_alert_threshold = 95;
+    int ram_alert_threshold = 90;
     int temp_alert_threshold = 90;
-    int gpu_color_threshold = 95;
+    int gpu_color_threshold = 90;
     int download_color_threshold_mb = 10;
     int upload_color_threshold_mb = 4;
     int battery_color_threshold_w = 65;

@@ -83,7 +83,7 @@ int main() {
         if(!same(theme.GetLabelColor(),white)||!same(theme.GetAccentColor(),white)){
             std::cerr<<"Default labels/arrows must be white\n";++failures;
         }
-        settings.cpu_alert_threshold=settings.ram_alert_threshold=settings.gpu_color_threshold=95;
+        settings.cpu_alert_threshold=settings.ram_alert_threshold=settings.gpu_color_threshold=90;
         settings.temp_alert_threshold=80;
         settings.download_color_threshold_mb=settings.upload_color_threshold_mb=80;
         settings.battery_color_threshold_w=settings.frequency_color_threshold_ghz=80;
@@ -129,12 +129,13 @@ int main() {
                                metric == tmp::DisplayItem::RamUsage;
             const bool temperature = metric == tmp::DisplayItem::CpuTemp || metric == tmp::DisplayItem::GpuTemp;
             const double warm = network ? 150.0 / 1024 : usage || temperature
-                ? (metric == tmp::DisplayItem::RamUsage ? 30.0 : 60.0) : 40.0;
+                ? (metric == tmp::DisplayItem::RamUsage ? 35.0 : 65.0) : 40.0;
+            const double yellowPoint = temperature ? 60.0 : warm;
             const double hot = network ? (metric == tmp::DisplayItem::DownloadSpeed ? 16.0 : 20.0)
-                : usage ? 80.0 : temperature ? 70.0 : 60.0;
+                : usage ? 85.0 : temperature ? 70.0 : 60.0;
             const double limit = usage ? 95.0 : 80.0;
             for(auto [value,expected]:std::vector<std::pair<double,D2D1_COLOR_F>>{
-                    {0,white},{warm,yellow},{hot,orange},{limit,red},{120,red}}) {
+                    {0,white},{yellowPoint,yellow},{hot,orange},{limit,red},{120,red}}) {
                 if(!same(color(value),expected)) {
                     std::cerr<<"Incorrect intensity colour for "<<tmp::GetItemKey(metric)<<" at "<<value<<"\n";
                     ++failures;
@@ -142,6 +143,24 @@ int main() {
             }
             // Each band must contain intermediate shades, and crossing its
             // boundary by a tiny amount must never cause a visible colour jump.
+            if (usage) {
+                const double start = metric == tmp::DisplayItem::RamUsage ? 30.0 : 60.0;
+                for (auto [point, expected] : std::vector<std::pair<double, D2D1_COLOR_F>>{
+                         {start, white}, {start + 5.0, yellow}, {80.0, yellow},
+                         {85.0, orange}, {90.0, orange}, {95.0, red}}) {
+                    if (!same(color(point), expected)) {
+                        std::cerr << "Incorrect usage transition at " << point << "\n";
+                        ++failures;
+                    }
+                }
+                for (double point : {start + 2.5, 82.5, 92.5}) {
+                    if (same(color(point), color(point - 2.5)) || same(color(point), color(point + 2.5))) {
+                        std::cerr << "Usage transition must change gradually\n";
+                        ++failures;
+                    }
+                }
+                continue;
+            }
             double start=0;
             for(double end:{warm,hot,limit}){
                 const auto middle=color((start+end)/2);

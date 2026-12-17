@@ -130,6 +130,16 @@ float TextRenderer::GetHeatFactor(DisplayItem item, const TelemetryData& data) {
                        item == DisplayItem::GpuUsage;
     const bool temperature = item == DisplayItem::CpuTemp || item == DisplayItem::GpuTemp;
     const double yellow = item == DisplayItem::RamUsage ? 30.0 : 60.0;
+    if (usage && limit >= 90.0) {
+        const double orange_start = limit - 10.0;
+        const double orange_full = limit - 5.0;
+        if (value < yellow) return 0.0f;
+        if (value < yellow + 5.0) return static_cast<float>(0.25 * (value - yellow) / 5.0);
+        if (value < orange_start) return 0.25f;
+        if (value < orange_full) return static_cast<float>(0.25 + 0.25 * (value - orange_start) / 5.0);
+        if (value < limit) return 0.5f;
+        return static_cast<float>(std::clamp(0.5 + 0.5 * (value - limit) / 5.0, 0.5, 1.0));
+    }
     if ((usage || temperature) && limit > yellow) {
         const double orange = usage && limit > 80.0
             ? 80.0
