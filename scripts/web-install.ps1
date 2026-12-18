@@ -1,10 +1,13 @@
+[CmdletBinding()]
 param(
     [string]$Version = 'latest',
     [switch]$Interactive,
-    [switch]$NoLaunch
+    [switch]$NoLaunch,
+    [switch]$VerifyOnly
 )
 
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 if (-not [Environment]::Is64BitOperatingSystem) {
@@ -37,11 +40,10 @@ if (-not $sumsAsset) {
 
 $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("TrafficMonitorPlus-Install-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+$setupPath = Join-Path $tempDir $setupAsset.name
+$sumsPath  = Join-Path $tempDir 'SHA256SUMS.txt'
 
 try {
-    $setupPath = Join-Path $tempDir $setupAsset.name
-    $sumsPath  = Join-Path $tempDir 'SHA256SUMS.txt'
-
     Write-Host "Downloading $($setupAsset.name) ($($release.tag_name))..." -ForegroundColor Cyan
     Invoke-WebRequest -Uri $setupAsset.browser_download_url -OutFile $setupPath -UseBasicParsing
     Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $sumsPath -UseBasicParsing
@@ -57,6 +59,11 @@ try {
         throw "SHA-256 verification failed for $($setupAsset.name) (expected $expectedHash, got $actualHash)."
     }
     Write-Host 'SHA-256 checksum verified.' -ForegroundColor Green
+
+    if ($VerifyOnly) {
+        Write-Host "TrafficMonitorPlus $($release.tag_name) installer verified. Setup was not started."
+        return
+    }
 
     $installerArgs = if ($Interactive) { '/NORESTART' } else { '/SILENT /SUPPRESSMSGBOXES /NORESTART' }
     Write-Host 'Running TrafficMonitorPlus installer (approve UAC prompt if shown)...' -ForegroundColor Cyan
@@ -77,5 +84,8 @@ try {
     }
 }
 finally {
-    Remove-Item -LiteralPath $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $setupPath, $sumsPath -Force -ErrorAction SilentlyContinue
+    if (-not (Get-ChildItem -LiteralPath $tempDir -Force | Select-Object -First 1)) {
+        Remove-Item -LiteralPath $tempDir -Force -ErrorAction SilentlyContinue
+    }
 }

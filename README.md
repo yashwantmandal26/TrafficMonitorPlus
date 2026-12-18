@@ -1,78 +1,62 @@
 # TrafficMonitorPlus
 
-A Windows taskbar monitor for live network speed, CPU, GPU, and memory. Open **Quick Panel** for per-app activity, processes, and storage without leaving the taskbar.
+See what your Windows PC is doing without leaving the taskbar. TrafficMonitorPlus shows live upload and download speeds, CPU and GPU usage and temperatures, and memory usage. Hover for context or open **Quick Panel** to see which apps and processes are active.
 
-TrafficMonitorPlus is developed and maintained by **Yashwant Mandal**. Its taskbar monitoring concept draws on [TrafficMonitor by zhongyang219 and its contributors](https://github.com/zhongyang219/TrafficMonitor). See [Project origins and credits](#project-origins-and-credits) for how the projects relate.
+[Download Setup EXE](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/TrafficMonitorPlus-2.0.8-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/TrafficMonitorPlus-2.0.8-windows-x64.zip) · [Latest release](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest) · [Install from a terminal](#terminal-install)
 
 [![Sponsor TrafficMonitorPlus](https://img.shields.io/badge/Sponsor-TrafficMonitorPlus-EA4AAA?logo=githubsponsors&logoColor=white)](#support)
 
 ![TrafficMonitorPlus demo showing live taskbar readings, the top RAM processes, today's network totals, and the display menu](docs/screenshots/trafficmonitorplus-demo.gif)
 
+## From a reading to an answer
+
+| When you want to know… | What to do |
+| --- | --- |
+| **Is my PC sending or receiving data?** | Check the live upload and download rates. The readings change color with traffic intensity. Hover over either speed for today's download, upload, and combined totals. |
+| **Which apps are using the network?** | Click the taskbar monitor or press `Win + Shift + M` to open **Quick Panel**. Its network view shows activity by app. |
+| **What's using my CPU, GPU, or memory?** | Hover over the reading for the three processes using the most of that resource. Open **Processes** in Quick Panel to sort the full list. |
+| **What can I do about a process?** | Use the close control in Quick Panel to force-close an eligible app after confirming. Protected Windows processes are blocked. |
+| **How hot is my hardware, or how much drive space is left?** | Hover over a CPU or GPU temperature reading for the current value, latest sample, and 30-second peak. Open **Storage** in Quick Panel to check drive capacity and free space. |
+
+An unexpected upload can be a routine sync or a background app. The taskbar helps you notice it, and Quick Panel gives you a place to investigate.
+
 ## Download and install
 
-[**Download 2.0.8 Setup EXE**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/TrafficMonitorPlus-2.0.8-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/TrafficMonitorPlus-2.0.8-windows-x64.zip) · [SHA-256 checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/SHA256SUMS.txt) · [Release notes](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.8)
+**Windows 10 version 1809 or later, or Windows 11, x64.** The installer is unsigned. Some sensors and live per-app traffic require administrator access. Sensor availability depends on the hardware and drivers. [Measurement details](docs/TELEMETRY_ACCURACY.md)
 
-### Quick install via PowerShell or CMD
+- **Setup EXE** is the simplest option for a first install or upgrade. Open the installer and follow the setup wizard. The Microsoft Visual C++ runtime is bundled. Setup also offers PawnIO for advanced temperature readings.
+- **Portable ZIP** keeps the app in a folder of your choice. Extract the whole archive before running `TrafficMonitorPlus.exe`. If the Microsoft Visual C++ x64 runtime is missing, run the signed runtime installer in `prerequisites` first.
 
-These commands download the latest stable Setup EXE from GitHub, compare it with the release's SHA-256 checksum, and run the installer. Approve the Windows UAC prompt when shown.
+[Latest release and checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/latest)
+
+### Terminal install
+
+Paste the command for your shell. It downloads the latest stable Windows installer, verifies its SHA-256 checksum against the release manifest, and opens the setup wizard. Approve the Windows administrator prompt if shown.
 
 **PowerShell**
+
 ```powershell
-irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1 | iex
+& ([ScriptBlock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1'))) -Interactive
 ```
 
 **Command Prompt (CMD)**
-```cmd
-powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1 | iex"
-```
-
-To save the 2.0.8 installer to the current directory, run this in either shell.
 
 ```cmd
-curl.exe --fail --location --remote-name https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/TrafficMonitorPlus-2.0.8-Setup-x64.exe
+powershell.exe -NoProfile -Command "& ([ScriptBlock]::Create((Invoke-RestMethod -UseBasicParsing 'https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1'))) -Interactive"
 ```
 
-### Manual Setup EXE
+[Read the installer script](scripts/web-install.ps1) before running it. To download and verify the installer without opening Setup, replace `-Interactive` with `-VerifyOnly`.
 
-1. Download **TrafficMonitorPlus-2.0.8-Setup-x64.exe** from the release.
-2. Open the setup wizard from your normal Windows session and approve the administrator prompt. The required Microsoft Visual C++ runtime is bundled. Select the optional PawnIO driver during setup if you need advanced temperature readings.
-3. Launch TrafficMonitorPlus from the Start menu. Click the taskbar monitor to open Quick Panel; right-click for Settings and Exit.
+### First run and upgrades
 
-Requires **Windows 10 version 1809 or later / Windows 11, x64**. Native ARM64 and 32-bit builds are not provided. The installer is currently unsigned; no verified publisher signing certificate is configured. Hardware sensor availability varies by device and driver.
+Launch **TrafficMonitorPlus** from the Start menu. Click the widget to open Quick Panel or right-click it to choose readings, open Settings, or exit. The Setup EXE upgrades the existing install. For the portable version, exit the app before replacing its files. To remove the installed version, open **Settings → Apps → Installed apps** in Windows. User settings and history are stored in `%LOCALAPPDATA%\TrafficMonitorPlus`.
 
-### Portable option
+## Customize the taskbar
 
-Extract the **entire ZIP** so the application, its `.exe.config`, and bundled libraries stay together. If the Microsoft Visual C++ x64 runtime is missing, run the signed runtime installer in `prerequisites` first. Launch `TrafficMonitorPlus.exe`, or use `install.bat` for per-user installation.
-
-### Uninstall and upgrades
-
-Use Windows **Installed apps → TrafficMonitorPlus → Uninstall** for the Setup version. The installer upgrades the same installation directory. Exit the running app before manually replacing portable files. User settings and history are retained in `%LOCALAPPDATA%\TrafficMonitorPlus`; the installer does not replace them with another user's configuration.
-
-## Features
-
-- See live upload and download rates, CPU and GPU load and temperatures, and RAM usage. Auto Compact brings the upload and download arrows closer to their speed values and adds a small gap before CPU.
-- Follow Windows taskbar auto-hide and recover the widget after Explorer rebuilds the taskbar, the computer wakes, or display scaling changes. Configure separate hiding for fullscreen apps. Choose another Explorer taskbar in **Performance & sensors** or use **Reset widget position** from the tray menu.
-- Hover over CPU, GPU, or RAM to see the three processes using the most of that resource. The card shows CPU and GPU percentages or RAM in MB/GB. GPU usage matches the adapter shown in the taskbar.
-- Hover over either network speed for today's download, upload, and combined totals. Daily per-app totals use Windows records when available and show **tracked since** when using locally tracked history.
-- Open Quick Panel with a click or `Win + Shift + M`. Filter the Overview by activity, network, or CPU and RAM. Pin the panel to keep it open or press `Esc` to close it.
-- In Processes, sort by CPU, GPU, or memory and see process IDs. Close eligible apps after confirmation. In Storage, check drive capacity and free space or click to open a drive.
-- Use **Performance & sensors** to pick a Wi-Fi, Ethernet or cellular adapter and optionally reduce background polling on battery.
-- Customize the layout, position, labels, units, colors, alerts, and Windows startup. Preview widget changes in Settings before applying them.
-- Hover over a CPU or GPU temperature reading to see the taskbar reading, latest sample, and 30-second peak. Some sensors and live per-app traffic require administrator access, and sensor availability depends on the hardware. [Measurement details](docs/TELEMETRY_ACCURACY.md).
-
-## Project origins and credits
-
-TrafficMonitorPlus began with TrafficMonitor, and this repository preserves the upstream commit history. Version 2 introduced a redesigned taskbar interface, process hover cards, and Quick Panel. The project uses TrafficMonitor's `OpenHardwareMonitorApi` bridge components and references its Windows GPU Engine counter implementation. Upstream credits and license details are recorded in [Third-party notices](THIRD_PARTY_NOTICES.md), [COPYRIGHT.md](COPYRIGHT.md), and the [bundled licenses](licenses/).
-
-Yashwant Mandal used **OpenAI Codex** and **Google Antigravity** as development tools for TrafficMonitorPlus.
-
-| Workflow | TrafficMonitor | TrafficMonitorPlus 2.0.8 |
-| --- | --- | --- |
-| Monitor at a glance | Floating window or taskbar display, with live network and system readings | Compact taskbar display with live upload, download, CPU, GPU, and memory readings |
-| See today's data use | Today's traffic totals and historical statistics | Hover over either network speed for a card with today's download, upload, and combined totals |
-| Investigate resource use | System readings in the floating window or on the taskbar | Hover over CPU, GPU, or RAM for the top three processes. Click the taskbar monitor to open Quick Panel for per-app activity, sortable processes, and storage |
-
-The comparison covers selected workflows in the main applications. See the original project's [feature list](https://github.com/zhongyang219/TrafficMonitor/blob/master/README_en-us.md#main-features) and [changelog](https://github.com/zhongyang219/TrafficMonitor/blob/master/UpdateLog/update_log_en-us.md) for its other capabilities, including skins and plugin support.
+- Choose the readings, position, spacing, labels, units, colors, and alerts you want. Preview changes in Settings before applying them.
+- Pin Quick Panel when you need to keep it visible. Its Overview can focus on network activity or CPU and memory.
+- Choose a network adapter or taskbar, reduce background polling on battery, and control when the widget hides. It follows taskbar auto-hide and restores after Explorer restarts, sleep, or a display scaling change.
+- Daily per-app totals use Windows records when available. When the app falls back to its own history, **tracked since** shows where that history begins.
 
 ## Screenshots
 
@@ -126,19 +110,20 @@ To build both the Setup EXE and portable ZIP, install Inno Setup 6 and run `./sc
 
 GitHub Actions builds on `windows-2022`, runs automated tests, and smoke-tests installation and uninstallation before uploading tagged release assets. Run the `desktop`-labelled compositor and taskbar tests in an interactive Windows session.
 
-## Validation and licensing
+## Project origins and credits
 
-The taskbar, layout, and rendering regression tests were run on Windows 11 x64. Windows 10 runtime validation remains pending. Regular sign-in startup uses the current user account. For advanced sensors, choose **Restart as administrator for sensors** in Settings. [Release validation checklist](RELEASE_VALIDATION.md).
+TrafficMonitorPlus is developed and maintained by **Yashwant Mandal**. It grew out of [TrafficMonitor by zhongyang219 and its contributors](https://github.com/zhongyang219/TrafficMonitor), and the repository preserves the upstream commit history. The original project provides taskbar readings, traffic history, skins, and plugins. For TrafficMonitorPlus v2, I redesigned the taskbar interface and built the process hover cards and Quick Panel so users could follow a reading through to the app behind it.
 
-[Project license](LICENSE) · [Copyright notice](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Bundled dependency licenses](licenses/).
+TrafficMonitorPlus uses TrafficMonitor's `OpenHardwareMonitorApi` bridge components and references its Windows GPU Engine counter implementation. I used **OpenAI Codex** and **Google Antigravity** during development.
 
-Version 2 replaces the older public 1.x implementation. Previous Git history and earlier releases are retained.
+[Project license](LICENSE) · [Copyright notice](COPYRIGHT.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Bundled dependency licenses](licenses/)
+
+## Validation
+
+Taskbar, layout, and rendering regression tests were run on Windows 11 x64. Windows 10 runtime validation remains pending. See the [release validation checklist](RELEASE_VALIDATION.md).
 
 ## Support
 
-TrafficMonitorPlus is free to download. GitHub sponsorships are not open yet. If you use the app, you can support it by starring the repository, sharing the demo, or [reporting an issue](https://github.com/yashwantmandal26/TrafficMonitorPlus/issues).
+If you find an issue or have an idea for Quick Panel, [open an issue](https://github.com/yashwantmandal26/TrafficMonitorPlus/issues) and include your Windows version and what you were trying to do. If the project is useful to you, you can star the repo or share the demo.
 
-## Author & Copyright
-
-Developed and maintained by **Yashwant Mandal**.  
-`Copyright © 2026 Yashwant Mandal` — see [COPYRIGHT.md](COPYRIGHT.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+GitHub sponsorships are not open yet.
