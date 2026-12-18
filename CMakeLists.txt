@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TrafficMonitorPlus VERSION 2.0.6 LANGUAGES CXX RC)
+project(TrafficMonitorPlus VERSION 2.0.7 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "Build with MSVC on Windows (Visual Studio C++ desktop workload).")
@@ -55,6 +55,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     comdlg32
     comctl32
     ole32
+    windowscodecs
     oleaut32
     advapi32
     user32
@@ -197,18 +198,19 @@ if(BUILD_TESTING)
     set_property(TARGET stable_layout_tests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     target_link_libraries(stable_layout_tests PRIVATE d2d1 dwrite ole32 user32 ws2_32 iphlpapi)
     add_test(NAME stable_positions_white_labels_dynamic_values COMMAND stable_layout_tests)
-    add_executable(settings_preview WIN32 EXCLUDE_FROM_ALL tests/settings_preview.cpp src/windows/settings_window.cpp src/config/settings.cpp src/rendering/d2d_renderer.cpp src/rendering/text_renderer.cpp src/rendering/theme.cpp src/utils/string_utils.cpp)
+    add_executable(settings_preview WIN32 EXCLUDE_FROM_ALL tests/settings_preview.cpp src/windows/settings_window.cpp src/config/settings.cpp src/rendering/d2d_renderer.cpp src/rendering/text_renderer.cpp src/rendering/theme.cpp src/utils/string_utils.cpp res/app.rc)
+    target_link_options(settings_preview PRIVATE /MANIFEST:NO)
     target_include_directories(settings_preview PRIVATE src lib)
     target_compile_options(settings_preview PRIVATE /utf-8)
     target_compile_definitions(settings_preview PRIVATE UNICODE _UNICODE)
     set_property(TARGET settings_preview PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    target_link_libraries(settings_preview PRIVATE user32 gdi32 ws2_32 iphlpapi d2d1 dwrite dwmapi comdlg32 comctl32 ole32 uxtheme)
+    target_link_libraries(settings_preview PRIVATE user32 gdi32 ws2_32 iphlpapi d2d1 dwrite dwmapi comdlg32 comctl32 ole32 uxtheme windowscodecs)
     add_executable(settings_window_tests tests/settings_window_tests.cpp src/windows/settings_window.cpp src/config/settings.cpp src/rendering/d2d_renderer.cpp src/rendering/text_renderer.cpp src/rendering/theme.cpp src/utils/string_utils.cpp)
     target_include_directories(settings_window_tests PRIVATE src lib)
     target_compile_options(settings_window_tests PRIVATE /utf-8)
     target_compile_definitions(settings_window_tests PRIVATE UNICODE _UNICODE)
     set_property(TARGET settings_window_tests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    target_link_libraries(settings_window_tests PRIVATE user32 gdi32 ws2_32 iphlpapi d2d1 dwrite dwmapi comdlg32 comctl32 ole32 uxtheme)
+    target_link_libraries(settings_window_tests PRIVATE user32 gdi32 ws2_32 iphlpapi d2d1 dwrite dwmapi comdlg32 comctl32 ole32 uxtheme windowscodecs)
     add_test(NAME appearance_sliders_apply_without_closing COMMAND settings_window_tests)
     add_executable(usage_history_tests tests/usage_history_tests.cpp src/telemetry/usage_history.cpp)
     target_include_directories(usage_history_tests PRIVATE src lib)
@@ -309,7 +311,7 @@ if(BUILD_TESTING)
     target_compile_options(ux_polish_tests PRIVATE /utf-8)
     set_property(TARGET ux_polish_tests PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
     target_link_libraries(ux_polish_tests PRIVATE
-        d2d1 dwrite dwmapi winhttp bcrypt user32 gdi32 ole32 oleaut32
+        d2d1 dwrite dwmapi winhttp bcrypt user32 gdi32 ole32 oleaut32 windowscodecs
         advapi32 comctl32 comdlg32 shell32 iphlpapi ws2_32 version windowsapp uxtheme
     )
     add_test(NAME ux_polish_and_packaging COMMAND ux_polish_tests

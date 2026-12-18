@@ -143,7 +143,7 @@ void TrayIcon::ActivateRow(HWND hwnd, int row) {
         if (on_menu_dismissed) on_menu_dismissed();
     } else if (row == kExitRow) {
         command = IDM_EXIT;
-        bool ok = confirm_exit ? confirm_exit() : (MessageBoxW(hwnd, L"Close Yash Monitor?", L"Yash Monitor", MB_YESNO | MB_DEFBUTTON2) == IDYES);
+        bool ok = confirm_exit ? confirm_exit() : (MessageBoxW(hwnd, L"Close TrafficMonitorPlus?", L"TrafficMonitorPlus", MB_YESNO | MB_DEFBUTTON2) == IDYES);
         if (!ok) return;
         ShowWindow(hwnd, SW_HIDE);
         if (on_menu_dismissed) on_menu_dismissed();

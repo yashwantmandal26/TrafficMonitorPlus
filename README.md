@@ -2,13 +2,15 @@
 
 A Windows taskbar monitor for live network speed, CPU, GPU, and memory. Open **Quick Panel** for per-app activity, processes, and storage without leaving the taskbar.
 
+TrafficMonitorPlus is developed and maintained by **Yashwant Mandal**. Its taskbar monitoring concept draws on [TrafficMonitor by zhongyang219 and its contributors](https://github.com/zhongyang219/TrafficMonitor). See [Project origins and credits](#project-origins-and-credits) for how the projects relate.
+
 [![Sponsor TrafficMonitorPlus](https://img.shields.io/badge/Sponsor-TrafficMonitorPlus-EA4AAA?logo=githubsponsors&logoColor=white)](#support)
 
 ![TrafficMonitorPlus demo showing live taskbar readings, the top RAM processes, today's network totals, and the display menu](docs/screenshots/trafficmonitorplus-demo.gif)
 
 ## Download and install
 
-[**Download 2.0.6 Setup EXE**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/TrafficMonitorPlus-2.0.6-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/TrafficMonitorPlus-2.0.6-windows-x64.zip) · [SHA-256 checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/SHA256SUMS.txt) · [Release notes](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.6)
+[**Download 2.0.7 Setup EXE**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.7/TrafficMonitorPlus-2.0.7-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.7/TrafficMonitorPlus-2.0.7-windows-x64.zip) · [SHA-256 checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.7/SHA256SUMS.txt) · [Release notes](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.7)
 
 ### Quick install via PowerShell or CMD
 
@@ -24,15 +26,15 @@ irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1 | iex"
 ```
 
-To save the 2.0.6 installer to the current directory, run this in either shell.
+To save the 2.0.7 installer to the current directory, run this in either shell.
 
 ```cmd
-curl.exe --fail --location --remote-name https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.6/TrafficMonitorPlus-2.0.6-Setup-x64.exe
+curl.exe --fail --location --remote-name https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.7/TrafficMonitorPlus-2.0.7-Setup-x64.exe
 ```
 
 ### Manual Setup EXE
 
-1. Download **TrafficMonitorPlus-2.0.6-Setup-x64.exe** from the release.
+1. Download **TrafficMonitorPlus-2.0.7-Setup-x64.exe** from the release.
 2. Open the setup wizard from your normal Windows session and approve the administrator prompt. The required Microsoft Visual C++ runtime is bundled. Select the optional PawnIO driver during setup if you need advanced temperature readings.
 3. Launch TrafficMonitorPlus from the Start menu. Click the taskbar monitor to open Quick Panel; right-click for Settings and Exit.
 
@@ -56,7 +58,21 @@ Use Windows **Installed apps → TrafficMonitorPlus → Uninstall** for the Setu
 - In Processes, sort by CPU, GPU, or memory and see process IDs. Close eligible apps after confirmation. In Storage, check drive capacity and free space or click to open a drive.
 - Use **Performance & sensors** to pick a Wi-Fi, Ethernet or cellular adapter and optionally reduce background polling on battery.
 - Customize the layout, position, labels, units, colors, alerts, and Windows startup. Preview widget changes in Settings before applying them.
-- See smoothed temperature readings with 30-second peaks in tooltips. Some sensors and live per-app traffic require administrator access, and sensor availability depends on the hardware. [Measurement details](docs/TELEMETRY_ACCURACY.md).
+- Hover over a CPU or GPU temperature reading to see the taskbar reading, latest sample, and 30-second peak. Some sensors and live per-app traffic require administrator access, and sensor availability depends on the hardware. [Measurement details](docs/TELEMETRY_ACCURACY.md).
+
+## Project origins and credits
+
+TrafficMonitorPlus began with TrafficMonitor, and this repository preserves the upstream commit history. Version 2 introduced a redesigned taskbar interface, process hover cards, and Quick Panel. The project uses TrafficMonitor's `OpenHardwareMonitorApi` bridge components and references its Windows GPU Engine counter implementation. Upstream credits and license details are recorded in [Third-party notices](THIRD_PARTY_NOTICES.md), [COPYRIGHT.md](COPYRIGHT.md), and the [bundled licenses](licenses/).
+
+Yashwant Mandal used **OpenAI Codex** and **Google Antigravity** as development tools for TrafficMonitorPlus.
+
+| Workflow | TrafficMonitor | TrafficMonitorPlus 2.0.7 |
+| --- | --- | --- |
+| Monitor at a glance | Floating window or taskbar display, with live network and system readings | Compact taskbar display with live upload, download, CPU, GPU, and memory readings |
+| See today's data use | Today's traffic totals and historical statistics | Hover over either network speed for a card with today's download, upload, and combined totals |
+| Investigate resource use | System readings in the floating window or on the taskbar | Hover over CPU, GPU, or RAM for the top three processes. Click the taskbar monitor to open Quick Panel for per-app activity, sortable processes, and storage |
+
+The comparison covers selected workflows in the main applications. See the original project's [feature list](https://github.com/zhongyang219/TrafficMonitor/blob/master/README_en-us.md#main-features) and [changelog](https://github.com/zhongyang219/TrafficMonitor/blob/master/UpdateLog/update_log_en-us.md) for its other capabilities, including skins and plugin support.
 
 ## Screenshots
 

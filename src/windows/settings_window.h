@@ -105,5 +105,8 @@ private:
     WindowPalette m_palette;
     std::unique_ptr<D2DRenderer> m_renderer;
     std::unique_ptr<TextRenderer> m_preview;
+    HICON m_app_icon = nullptr;
+    ComPtr<ID2D1RenderTarget> m_icon_target;
+    ComPtr<ID2D1Bitmap> m_icon_bitmap;
 };
 }

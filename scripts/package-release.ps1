@@ -7,6 +7,18 @@ $stage=Join-Path $build 'release-stage'
 if(!((Get-Content (Join-Path $root 'CMakeLists.txt') -Raw) -match 'project\(TrafficMonitorPlus VERSION ([0-9.]+)')){throw 'Project version missing.'}
 $version=$Matches[1]
 function Checked($command,$arguments){& $command @arguments;if($LASTEXITCODE -ne 0){throw "$command failed: $LASTEXITCODE"}}
+function Download-Prerequisite([string]$Uri, [string]$Destination) {
+ for($attempt=1; $attempt -le 4; $attempt++) {
+  try {
+   Invoke-WebRequest -Uri $Uri -OutFile $Destination -TimeoutSec 120 -ErrorAction Stop
+   return
+  } catch {
+   if($attempt -eq 4){throw}
+   Write-Warning "Download failed for $Uri (attempt $attempt of 4). Retrying. $($_.Exception.Message)"
+   Start-Sleep -Seconds (2 * $attempt)
+  }
+ }
+}
 if(!$SkipBuild){
  Checked cmake @('-S',$root,'-B',$build,'-A','x64','-DBUILD_TESTING=ON')
  Checked cmake @('--build',$build,'--config','Release','--parallel','4')
@@ -17,11 +29,11 @@ Checked cmake @('--install',$build,'--config','Release','--prefix',$stage)
 $prereq=Join-Path $stage 'prerequisites'
 New-Item -ItemType Directory -Path $prereq -Force | Out-Null
 $runtime=Join-Path $prereq 'vc_redist.x64.exe'
-Invoke-WebRequest 'https://aka.ms/vc14/vc_redist.x64.exe' -OutFile $runtime
+Download-Prerequisite 'https://aka.ms/vc14/vc_redist.x64.exe' $runtime
 $signature=Get-AuthenticodeSignature -LiteralPath $runtime
 if($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation'){throw 'Microsoft runtime signature verification failed.'}
 $pawnio=Join-Path $prereq 'PawnIO_setup.exe'
-Invoke-WebRequest 'https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe' -OutFile $pawnio
+Download-Prerequisite 'https://github.com/namazso/PawnIO.Setup/releases/download/2.2.0/PawnIO_setup.exe' $pawnio
 $pawnHash=(Get-FileHash -LiteralPath $pawnio -Algorithm SHA256).Hash.ToLowerInvariant()
 if($pawnHash -ne '1f519a22e47187f70a1379a48ca604981c4fcf694f4e65b734aaa74a9fba3032'){throw "PawnIO_setup.exe SHA-256 mismatch: $pawnHash"}
 $pawnSig=Get-AuthenticodeSignature -LiteralPath $pawnio

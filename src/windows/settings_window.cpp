@@ -5,13 +5,32 @@
 #include <commdlg.h>
 #include <algorithm>
 #include <uxtheme.h>
+#include <wincodec.h>
 
 namespace tmp { namespace {
 constexpr float W=820,H=600;
 constexpr auto kClass=L"TrafficMonitorPlusSettings";
+constexpr auto kAppName=L"TrafficMonitorPlus";
+constexpr int kAppIconResource = 101;
 const wchar_t* Names[]={L"Download speed",L"Upload speed",L"CPU usage",L"CPU temperature",L"RAM usage",L"GPU usage",L"GPU temperature",L"Battery power",L"CPU frequency"};
 D2D1_COLOR_F RGBF(unsigned rgb,float alpha=1){return D2D1::ColorF(rgb,alpha);}
 bool Hit(D2D1_RECT_F r,float x,float y){return x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom;}
+
+ComPtr<ID2D1Bitmap> CreateAppIconBitmap(HICON icon, ID2D1RenderTarget* target) {
+    ComPtr<IWICImagingFactory> factory;
+    ComPtr<IWICBitmap> source;
+    ComPtr<IWICFormatConverter> pixels;
+    ComPtr<ID2D1Bitmap> bitmap;
+    if (icon && SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                          IID_PPV_ARGS(factory.GetAddressOf()))) &&
+        SUCCEEDED(factory->CreateBitmapFromHICON(icon, source.GetAddressOf())) &&
+        SUCCEEDED(factory->CreateFormatConverter(pixels.GetAddressOf())) &&
+        SUCCEEDED(pixels->Initialize(source.Get(), GUID_WICPixelFormat32bppPBGRA,
+                                    WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) {
+        target->CreateBitmapFromWicBitmap(pixels.Get(), nullptr, bitmap.GetAddressOf());
+    }
+    return bitmap;
+}
 }
 SettingsWindow::SettingsWindow(){m_theme.Init(true);}
 void SettingsWindow::SetDarkAppearance(bool dark, bool taskbar_dark) {
@@ -74,11 +93,13 @@ bool SettingsWindow::Init(HINSTANCE instance){
     RECT work{};SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
     const float scale=(std::min)(GetDpiForSystem()/96.0f,(work.right-work.left-20)/W);
     int width=static_cast<int>(W*scale),height=(std::min)(static_cast<int>(H*scale+38), static_cast<int>(work.bottom-work.top));
-    m_hwnd=CreateWindowExW(WS_EX_APPWINDOW,kClass,L"Yash Monitor - Settings",WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN|WS_VSCROLL,
+    const auto title = std::wstring(kAppName) + L" - Settings";
+    m_hwnd=CreateWindowExW(WS_EX_APPWINDOW,kClass,title.c_str(),WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_CLIPCHILDREN|WS_VSCROLL,
         work.left+(work.right-work.left-width)/2,work.top+(work.bottom-work.top-height)/2,width,height,nullptr,nullptr,instance,this);
     if(!m_hwnd)return false;
     BOOL dark=TRUE;DwmSetWindowAttribute(m_hwnd,20,&dark,sizeof(dark));DWORD corners=2;DwmSetWindowAttribute(m_hwnd,33,&corners,sizeof(corners));
-    auto icon=LoadIconW(instance,MAKEINTRESOURCEW(101));SendMessageW(m_hwnd,WM_SETICON,ICON_BIG,reinterpret_cast<LPARAM>(icon));
+    m_app_icon = LoadIconW(instance, MAKEINTRESOURCEW(kAppIconResource));
+    SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(m_app_icon));
     m_renderer=std::make_unique<D2DRenderer>();if(!m_renderer->Init(m_hwnd))return false;
     m_preview=std::make_unique<TextRenderer>(m_renderer.get(),&m_theme);
     m_label_edit=CreateWindowExW(0,L"EDIT",L"",WS_CHILD|WS_TABSTOP|ES_AUTOHSCROLL,0,0,0,0,m_hwnd,reinterpret_cast<HMENU>(1001),instance,nullptr);
@@ -424,8 +445,13 @@ void SettingsWindow::Render(){
                          D2D1::Matrix3x2F::Translation(0, -m_viewport_y * 96.0f / dy));m_zones.clear();m_bucket_zone_start=-1;m_bucket_zone_count=0;
     m_palette.DrawBackground(*m_renderer,D2D1::RectF(0,0,r.right/Scale(),H));
     m_palette.DrawRail(*m_renderer,D2D1::RectF(10,10,182,H-10),14);
-    m_palette.DrawControl(*m_renderer,D2D1::RectF(25,29,57,61),9,true,false);
-    m_renderer->SetFont(L"Segoe UI",20,true);m_renderer->DrawText(L"Y",34,31,m_palette.OnAccent());Text(L"Yash Monitor",68,29,110,15,true);Text(L"Settings",68,51,100,10,false,RGBF(0x91A0B9));
+    if (m_icon_target.Get() != target) {
+        m_icon_target = target;
+        m_icon_bitmap = CreateAppIconBitmap(m_app_icon, target);
+    }
+    if (m_icon_bitmap) target->DrawBitmap(m_icon_bitmap.Get(), D2D1::RectF(25,29,57,61));
+    Text(kAppName,64,29,114,12,true);
+    Text(L"Settings",64,51,100,10,false,RGBF(0x91A0B9));
     Navigation(0,85,L"Overview");
     Text(L"WIDGET",34,132,130,9,true,RGBF(0x7388A6));
     Navigation(1,152,L"Appearance");Navigation(2,187,L"Layout & position");
