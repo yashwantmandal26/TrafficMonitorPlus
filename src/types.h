@@ -3,14 +3,15 @@
 // All subsystems reference these common types.
 #pragma once
 #include "pch.h"
+#include "../res/version.h"
 #include <limits>
 
 namespace tmp {
 
 // ─── Version ───────────────────────────────────────────
-constexpr int VERSION_MAJOR = 2;
-constexpr int VERSION_MINOR = 0;
-constexpr int VERSION_PATCH = 6;
+constexpr int VERSION_MAJOR = VER_MAJOR;
+constexpr int VERSION_MINOR = VER_MINOR;
+constexpr int VERSION_PATCH = VER_PATCH;
 constexpr const wchar_t* APP_NAME       = L"TrafficMonitorPlus";
 constexpr const wchar_t* APP_DEVELOPER  = L"Yashwant Mandal";
 constexpr const wchar_t* APP_REPOSITORY = L"https://github.com/yashwantmandal26/TrafficMonitorPlus";

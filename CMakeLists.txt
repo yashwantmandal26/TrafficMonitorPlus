@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(TrafficMonitorPlus VERSION 2.0.7 LANGUAGES CXX RC)
+project(TrafficMonitorPlus VERSION 2.0.8 LANGUAGES CXX RC)
 
 if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "Build with MSVC on Windows (Visual Studio C++ desktop workload).")

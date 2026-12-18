@@ -10,7 +10,7 @@ TrafficMonitorPlus is developed and maintained by **Yashwant Mandal**. Its taskb
 
 ## Download and install
 
-[**Download 2.0.7 Setup EXE**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.7/TrafficMonitorPlus-2.0.7-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.7/TrafficMonitorPlus-2.0.7-windows-x64.zip) · [SHA-256 checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.7/SHA256SUMS.txt) · [Release notes](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.7)
+[**Download 2.0.8 Setup EXE**](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/TrafficMonitorPlus-2.0.8-Setup-x64.exe) · [Portable ZIP](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/TrafficMonitorPlus-2.0.8-windows-x64.zip) · [SHA-256 checksums](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/SHA256SUMS.txt) · [Release notes](https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/tag/v2.0.8)
 
 ### Quick install via PowerShell or CMD
 
@@ -26,15 +26,15 @@ irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://raw.githubusercontent.com/yashwantmandal26/TrafficMonitorPlus/master/scripts/web-install.ps1 | iex"
 ```
 
-To save the 2.0.7 installer to the current directory, run this in either shell.
+To save the 2.0.8 installer to the current directory, run this in either shell.
 
 ```cmd
-curl.exe --fail --location --remote-name https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.7/TrafficMonitorPlus-2.0.7-Setup-x64.exe
+curl.exe --fail --location --remote-name https://github.com/yashwantmandal26/TrafficMonitorPlus/releases/download/v2.0.8/TrafficMonitorPlus-2.0.8-Setup-x64.exe
 ```
 
 ### Manual Setup EXE
 
-1. Download **TrafficMonitorPlus-2.0.7-Setup-x64.exe** from the release.
+1. Download **TrafficMonitorPlus-2.0.8-Setup-x64.exe** from the release.
 2. Open the setup wizard from your normal Windows session and approve the administrator prompt. The required Microsoft Visual C++ runtime is bundled. Select the optional PawnIO driver during setup if you need advanced temperature readings.
 3. Launch TrafficMonitorPlus from the Start menu. Click the taskbar monitor to open Quick Panel; right-click for Settings and Exit.
 
@@ -66,7 +66,7 @@ TrafficMonitorPlus began with TrafficMonitor, and this repository preserves the 
 
 Yashwant Mandal used **OpenAI Codex** and **Google Antigravity** as development tools for TrafficMonitorPlus.
 
-| Workflow | TrafficMonitor | TrafficMonitorPlus 2.0.7 |
+| Workflow | TrafficMonitor | TrafficMonitorPlus 2.0.8 |
 | --- | --- | --- |
 | Monitor at a glance | Floating window or taskbar display, with live network and system readings | Compact taskbar display with live upload, download, CPU, GPU, and memory readings |
 | See today's data use | Today's traffic totals and historical statistics | Hover over either network speed for a card with today's download, upload, and combined totals |
