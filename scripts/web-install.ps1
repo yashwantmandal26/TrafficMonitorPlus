@@ -54,7 +54,15 @@ try {
     }
 
     $expectedHash = $Matches[1].ToLowerInvariant()
-    $actualHash = (Get-FileHash -LiteralPath $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
+    $stream = [IO.File]::OpenRead($setupPath)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $actualHash = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        $sha256.Dispose()
+        $stream.Dispose()
+    }
     if ($actualHash -ne $expectedHash) {
         throw "SHA-256 verification failed for $($setupAsset.name) (expected $expectedHash, got $actualHash)."
     }
